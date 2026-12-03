@@ -42,6 +42,8 @@ export const PARAMETROS_DEFECTO: Record<string, { valor: string; tipo: string; m
   'cobros.tramos': { valor: '30,60,90', tipo: 'text', modulo: 'Cuentas por cobrar', descripcion: 'Tramos de antigüedad de saldos vencidos, en días (ej. 30,60,90 o 15,30,60,90)' },
   'cobros.dias_sin_facturar': { valor: '3', tipo: 'number', modulo: 'Cuentas por cobrar', descripcion: 'Días después de terminar un viaje para avisar que sigue sin facturar' },
   'cobros.bloquear_mora_dias': { valor: '0', tipo: 'number', modulo: 'Cuentas por cobrar', descripcion: 'No programar viajes a clientes con una cuenta vencida hace más de estos días (0 = solo avisar)' },
+  'incidentes.avisar_multa_dias': { valor: '5', tipo: 'number', modulo: 'Incidentes', descripcion: 'Días antes de la fecha límite en que se avisa que una multa está por vencer' },
+  'incidentes.reclamo_sin_movimiento_dias': { valor: '15', tipo: 'number', modulo: 'Incidentes', descripcion: 'Avisar de reclamos al seguro sin seguimiento en estos días' },
   'casos.horas_urgente': { valor: '4', tipo: 'number', modulo: 'Casos', descripcion: 'Horas para atender un caso URGENTE' },
   'casos.horas_alta': { valor: '24', tipo: 'number', modulo: 'Casos', descripcion: 'Horas para atender un caso de prioridad ALTA' },
   'casos.horas_moderada': { valor: '72', tipo: 'number', modulo: 'Casos', descripcion: 'Horas para atender un caso MODERADO' },

@@ -69,6 +69,7 @@ model Sucursal {
   inspecciones  Inspeccion[]
   casos         Caso[]
   cuentasCobrar CuentaCobrar[]
+  incidentes    Incidente[]
 
   @@map("sucursales")
 }
@@ -123,6 +124,8 @@ model Usuario {
   cuentasCobrar       CuentaCobrar[]
   abonosCobro         AbonoCobro[]
   gestionesCobro      GestionCobro[]
+  incidentesCreados   Incidente[]
+  notasIncidente      IncidenteNota[]
 
   @@map("usuarios")
 }
@@ -400,6 +403,7 @@ model Piloto {
   viajes       Viaje[]
   cargas       CargaCombustible[]
   inspecciones Inspeccion[]
+  incidentes   Incidente[]
 
   @@map("pilotos")
 }
@@ -572,6 +576,7 @@ model Cabezal {
   ordenes        OrdenTrabajo[]
   inspecciones   Inspeccion[]
   casos          Caso[]
+  incidentes     Incidente[]
 
   @@map("cabezales")
 }
@@ -607,6 +612,7 @@ model Remolque {
   ordenes      OrdenTrabajo[]
   inspecciones Inspeccion[]
   casos        Caso[]
+  incidentes   Incidente[]
 
   @@map("remolques")
 }
@@ -847,6 +853,7 @@ model Viaje {
   cotizacion   Cotizacion?
   eventos      EventoViaje[]
   cuentaCobrar CuentaCobrar?      @relation(fields: [cuentaCobrarId], references: [id])
+  incidentes   Incidente[]
 
   @@index([fechaSalida])
   @@index([cuentaCobrarId])
@@ -889,6 +896,7 @@ model CostoViaje {
   carga         CargaCombustible? @relation(fields: [cargaId], references: [id])
   archivo       Archivo?          @relation(fields: [archivoId], references: [id])
   registradoPor Usuario           @relation(fields: [registradoPorId], references: [id])
+  incidente     Incidente?
 
   @@index([viajeId])
   @@map("costos_viaje")
@@ -1169,6 +1177,7 @@ model OrdenTrabajo {
   repuestos  OrdenTrabajoRepuesto[]
   inspeccion Inspeccion?
   casos      Caso[]
+  incidentes Incidente[]
 
   @@index([cabezalId, fechaApertura])
   @@index([fechaApertura])
@@ -1250,6 +1259,7 @@ model Caso {
   notas        CasoNota[]
   evidencias   Evidencia[]
   eventos      EventoViaje[]
+  incidente    Incidente?
 
   @@index([estado, venceEn])
   @@index([cabezalId, estado])
@@ -1322,6 +1332,7 @@ model Evidencia {
   eventoViajeId Int?      @map("evento_viaje_id")
   casoId        Int?      @map("caso_id")
   inspeccionId  Int?      @map("inspeccion_id")
+  incidenteId   Int?      @map("incidente_id")
   descripcion   String?
   latitud       Decimal?  @db.Decimal(9, 6)
   longitud      Decimal?  @db.Decimal(9, 6)
@@ -1333,11 +1344,13 @@ model Evidencia {
   eventoViaje EventoViaje? @relation(fields: [eventoViajeId], references: [id], onDelete: Cascade)
   caso        Caso?        @relation(fields: [casoId], references: [id], onDelete: Cascade)
   inspeccion  Inspeccion?  @relation(fields: [inspeccionId], references: [id], onDelete: Cascade)
+  incidente   Incidente?   @relation(fields: [incidenteId], references: [id], onDelete: Cascade)
   creadoPor   Usuario      @relation(fields: [creadoPorId], references: [id])
 
   @@index([eventoViajeId])
   @@index([casoId])
   @@index([inspeccionId])
+  @@index([incidenteId])
   @@map("evidencias")
 }
 
@@ -1562,4 +1575,120 @@ model GestionCobro {
 
   @@index([cuentaId])
   @@map("gestiones_cobro")
+}
+
+// ─────────────────────────────── INCIDENTES Y MULTAS ─────────────────────────
+
+enum TipoIncidente {
+  ACCIDENTE
+  MULTA
+  ROBO
+  DANO_CARGA
+  DANO_UNIDAD
+  DANO_TERCEROS
+  OTRO
+}
+
+enum EstadoIncidente {
+  ABIERTO
+  EN_TRAMITE
+  CERRADO
+  ANULADO
+}
+
+enum ResponsableIncidente {
+  POR_DETERMINAR
+  PILOTO
+  EMPRESA
+  TERCERO
+}
+
+enum EstadoReclamo {
+  NO_APLICA
+  EN_TRAMITE
+  APROBADO
+  RECHAZADO
+  PAGADO
+}
+
+/// Incidente: accidente, multa, robo o daño. Lleva quién fue responsable, lo que costó, lo que se recuperó (seguro,
+/// tercero, descuento al piloto) y, si es multa, la autoridad, la boleta y hasta cuándo se paga.
+model Incidente {
+  id                  Int                  @id @default(autoincrement())
+  numero              String               @unique // IN-000001
+  sucursalId          Int                  @map("sucursal_id")
+  tipo                TipoIncidente
+  estado              EstadoIncidente      @default(ABIERTO)
+  gravedad            String               @default("LEVE") // LEVE | MODERADA | GRAVE
+  fecha               DateTime // cuándo ocurrió
+  lugar               String?
+  latitud             Decimal?             @db.Decimal(9, 6)
+  longitud            Decimal?             @db.Decimal(9, 6)
+  descripcion         String
+  cabezalId           Int?                 @map("cabezal_id")
+  remolqueId          Int?                 @map("remolque_id")
+  pilotoId            Int?                 @map("piloto_id")
+  viajeId             Int?                 @map("viaje_id")
+  casoId              Int?                 @unique @map("caso_id") // reporte desde la app que lo originó
+  ordenTrabajoId      Int?                 @map("orden_trabajo_id") // reparación en taller (su costo ya se cuenta en el taller)
+  responsable         ResponsableIncidente @default(POR_DETERMINAR)
+  // Multa
+  autoridad           String? // PMT, PNC, SAT, municipalidad…
+  boleta              String?
+  montoMulta          Decimal?             @map("monto_multa") @db.Decimal(14, 2)
+  fechaLimitePago     DateTime?            @map("fecha_limite_pago") @db.Date
+  pagadaEn            DateTime?            @map("pagada_en") @db.Date
+  pagadaPor           String?              @map("pagada_por") // EMPRESA | PILOTO
+  costoViajeId        Int?                 @unique @map("costo_viaje_id") // la multa ya es un gasto del viaje (no se cuenta dos veces)
+  // Daños y recuperación
+  costoDanos          Decimal              @default(0) @map("costo_danos") @db.Decimal(14, 2) // fuera del taller: carga, terceros, grúa…
+  aseguradora         String?
+  numeroReclamo       String?              @map("numero_reclamo")
+  deducible           Decimal?             @db.Decimal(14, 2)
+  estadoReclamo       EstadoReclamo        @default(NO_APLICA) @map("estado_reclamo")
+  montoRecuperado     Decimal              @default(0) @map("monto_recuperado") @db.Decimal(14, 2) // lo pagado por el seguro o el tercero
+  descuentoPiloto     Decimal              @default(0) @map("descuento_piloto") @db.Decimal(14, 2)
+  descuentoAplicadoEn DateTime?            @map("descuento_aplicado_en") @db.Date
+  costoNeto           Decimal              @default(0) @map("costo_neto") @db.Decimal(14, 2) // lo que le queda a la empresa (materializado)
+  resolucion          String?
+  motivoAnulacion     String?              @map("motivo_anulacion")
+  cerradoEn           DateTime?            @map("cerrado_en")
+  creadoPorId         Int                  @map("creado_por_id")
+  creadoEn            DateTime             @default(now()) @map("creado_en")
+  actualizadoEn       DateTime             @updatedAt @map("actualizado_en")
+
+  sucursal     Sucursal        @relation(fields: [sucursalId], references: [id])
+  cabezal      Cabezal?        @relation(fields: [cabezalId], references: [id])
+  remolque     Remolque?       @relation(fields: [remolqueId], references: [id])
+  piloto       Piloto?         @relation(fields: [pilotoId], references: [id])
+  viaje        Viaje?          @relation(fields: [viajeId], references: [id])
+  caso         Caso?           @relation(fields: [casoId], references: [id])
+  ordenTrabajo OrdenTrabajo?   @relation(fields: [ordenTrabajoId], references: [id])
+  costoViaje   CostoViaje?     @relation(fields: [costoViajeId], references: [id])
+  creadoPor    Usuario         @relation(fields: [creadoPorId], references: [id])
+  notas        IncidenteNota[]
+  evidencias   Evidencia[]
+
+  @@index([sucursalId, estado])
+  @@index([fecha])
+  @@index([pilotoId])
+  @@index([cabezalId])
+  @@index([tipo, pagadaEn])
+  @@map("incidentes")
+}
+
+/// Seguimiento de un incidente (trámite del seguro, pago de la multa, cambios de estado).
+model IncidenteNota {
+  id          Int      @id @default(autoincrement())
+  incidenteId Int      @map("incidente_id")
+  usuarioId   Int      @map("usuario_id")
+  texto       String
+  cambio      String?
+  creadoEn    DateTime @default(now()) @map("creado_en")
+
+  incidente Incidente @relation(fields: [incidenteId], references: [id], onDelete: Cascade)
+  usuario   Usuario   @relation(fields: [usuarioId], references: [id])
+
+  @@index([incidenteId])
+  @@map("incidentes_notas")
 }

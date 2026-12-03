@@ -5,7 +5,7 @@
 // con scripts/generar-configs.mjs).
 // ─────────────────────────────────────────────────────────────────────────────
 import {
-  Home, Route, Truck, Fuel, Wrench, CircleDot, Users, Building2, TrendingUp, UserCog, Settings, LogOut, LifeBuoy,
+  Home, Route, Truck, Fuel, Wrench, CircleDot, Users, Building2, TrendingUp, UserCog, Settings, LogOut, LifeBuoy, ShieldAlert,
 } from 'lucide-react'
 import indice from '../../../../data/transporte/_indice.json'
 
@@ -45,6 +45,12 @@ export const MENU_ITEMS = {
       label: 'Casos', name: 'mod-casos', icon: LifeBuoy, tag: 'casos.crear',
       submenu: [
         pantalla('casos', 'Casos y requerimientos', 'casos', 'casos.crear'),
+      ],
+    },
+    {
+      label: 'Incidentes y multas', name: 'mod-incidentes', icon: ShieldAlert, tag: 'incidentes.ver',
+      submenu: [
+        pantalla('incidentes', 'Accidentes, multas y daños', 'incidentes', 'incidentes.ver'),
       ],
     },
     {

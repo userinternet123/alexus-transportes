@@ -240,6 +240,18 @@ async function main() {
   }
   await facturar(2, clientes[1].id, deCliente(clientes[1].id).slice(0, 1), ymd(6), 30);
 
+  // Incidentes: una multa por pagar (vence pronto) y un accidente con reclamo al seguro en trámite
+  await prisma.incidente.create({ data: {
+    numero: 'IN-000001', sucursalId: sucursal.id, tipo: 'MULTA', fecha: dia(6), lugar: 'CA-9, km 45 (Palín)', descripcion: 'Exceso de velocidad', cabezalId: cabezales[1].id, pilotoId: pilotos[1].id,
+    responsable: 'PILOTO', autoridad: 'PMT', boleta: 'B-77812', montoMulta: D(500), fechaLimitePago: ymd(-3), costoNeto: D(500), creadoPorId: admin.id,
+    notas: { create: { usuarioId: admin.id, texto: 'Registrado', cambio: 'ABIERTO' } },
+  } });
+  await prisma.incidente.create({ data: {
+    numero: 'IN-000002', sucursalId: sucursal.id, tipo: 'ACCIDENTE', gravedad: 'MODERADA', estado: 'EN_TRAMITE', fecha: dia(12), lugar: 'Villa Nueva, CA-9 sur km 17', descripcion: 'Alcance trasero de un tercero en el tráfico',
+    cabezalId: cabezales[2].id, pilotoId: pilotos[2].id, responsable: 'TERCERO', costoDanos: D(4500), aseguradora: 'Seguros El Roble', numeroReclamo: 'ER-2026-118', deducible: D(2500), estadoReclamo: 'EN_TRAMITE', costoNeto: D(4500), creadoPorId: admin.id,
+    notas: { create: [{ usuarioId: admin.id, texto: 'Registrado', cambio: 'ABIERTO' }, { usuarioId: admin.id, texto: 'Se presentó el reclamo con fotos y la denuncia', cambio: 'ABIERTO → EN_TRAMITE' }] },
+  } });
+
   // Gastos de operación del mes
   const cat = async (n: string) => (await prisma.categoriaGasto.findFirst({ where: { nombre: { contains: n } } }))?.id ?? (await prisma.categoriaGasto.create({ data: { nombre: n } })).id;
   await prisma.gasto.createMany({ data: [
@@ -249,7 +261,7 @@ async function main() {
     { sucursalId: sucursal.id, categoriaId: await cat('Salarios'), fecha: ymd(10), concepto: 'Planilla administrativa', monto: D(12000), medioPago: 'TRANSFERENCIA', usuarioId: admin.id },
   ] });
 
-  console.log(`✔ Datos de prueba: ${cabezales.length} cabezales, ${pilotos.length} pilotos, ${remolques.length} remolques, ${clientes.length} clientes, ${rutas.length} rutas, ${numero - 1} viajes, 4 órdenes de taller, 2 cuentas por cobrar, 2 inspecciones y 2 casos${claveDemo ? ' · usuarios piloto1 a piloto5 para la app' : ' (sin usuarios de la app: defina DEMO_CLAVE_PILOTOS)'}.`);
+  console.log(`✔ Datos de prueba: ${cabezales.length} cabezales, ${pilotos.length} pilotos, ${remolques.length} remolques, ${clientes.length} clientes, ${rutas.length} rutas, ${numero - 1} viajes, 4 órdenes de taller, 2 cuentas por cobrar, 2 incidentes, 2 inspecciones y 2 casos${claveDemo ? ' · usuarios piloto1 a piloto5 para la app' : ' (sin usuarios de la app: defina DEMO_CLAVE_PILOTOS)'}.`);
 }
 
 main()

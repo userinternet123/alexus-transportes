@@ -3,6 +3,7 @@
 // inspecciones o se reportan a mano; cada cambio de estado o prioridad queda en su seguimiento.
 // ─────────────────────────────────────────────────────────────────────────────
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { AlertOctagon, Clock, MessageSquarePlus, Plus } from 'lucide-react'
 import { usePermisos } from '../../hooks/usePermisos'
 import Campo from '../comun/Campo'
@@ -56,6 +57,7 @@ function ReportarCaso({ onListo, onCerrar }) {
 function Detalle({ id, onCerrar, onCambio }) {
   const { puede } = usePermisos()
   const { datos: c, recargar } = useConsulta(id ? `/casos/${id}` : null)
+  const navigate = useNavigate()
   const { datos: responsables } = useConsulta(id && puede('casos.gestionar') ? '/casos/responsables' : null)
   const [comentario, setComentario] = useState('')
   const [enviando, setEnviando] = useState(false)
@@ -69,12 +71,16 @@ function Detalle({ id, onCerrar, onCambio }) {
   const editar = async (cambio) => { setEnviando(true); if (await enviar('put', `/casos/${c.id}`, { ...cambio, comentario: comentario || null })) {hecho()} setEnviando(false) }
   return (
     <Hoja abierta titulo={c ? `${c.numero} · ${c.titulo}` : 'Caso'} onCerrar={onCerrar}
-      pie={c && gestiona && (
+      pie={c && (gestiona || puede('incidentes.registrar')) && (
         <div className="flex w-full flex-wrap justify-end gap-2">
-          {c.estado === 'ABIERTO' && <Boton disabled={enviando} onClick={() => estado('EN_PROCESO')}>En proceso</Boton>}
-          {!cerrado && <BotonPrimario disabled={enviando || comentario.trim().length < 5} onClick={() => estado('RESUELTO')} title="Escriba qué se hizo">Resolver</BotonPrimario>}
-          {!cerrado && <Boton peligro disabled={enviando || comentario.trim().length < 5} onClick={() => estado('ANULADO')}>Anular</Boton>}
-          {c.estado === 'RESUELTO' && <Boton disabled={enviando} onClick={() => estado('ABIERTO')}>Reabrir</Boton>}
+          {gestiona && <>
+            {c.estado === 'ABIERTO' && <Boton disabled={enviando} onClick={() => estado('EN_PROCESO')}>En proceso</Boton>}
+            {!cerrado && <BotonPrimario disabled={enviando || comentario.trim().length < 5} onClick={() => estado('RESUELTO')} title="Escriba qué se hizo">Resolver</BotonPrimario>}
+            {!cerrado && <Boton peligro disabled={enviando || comentario.trim().length < 5} onClick={() => estado('ANULADO')}>Anular</Boton>}
+            {c.estado === 'RESUELTO' && <Boton disabled={enviando} onClick={() => estado('ABIERTO')}>Reabrir</Boton>}
+          </>}
+          {puede('incidentes.registrar') && !c.incidente && <Boton onClick={() => navigate(`/home/incidentes?caso=${c.id}`)}>Registrar como incidente</Boton>}
+          {c.incidente && <Boton onClick={() => navigate('/home/incidentes?vista=TODOS')}>{c.incidente.numero}</Boton>}
         </div>
       )}>
       {!c ? <p className="text-sm text-gray-500">Cargando…</p> : (

@@ -91,7 +91,10 @@ await paso('Datos de prueba disponibles', async () => {
   const inspeccionados = new Set(ok(await http('GET', `/inspecciones?desde=${ayer}`)).data.inspecciones.map((i) => i.cabezal));
   const libre = (c) => c.estado === 'ACTIVO' && !enRuta.some((v) => v.cabezal === c.codigo);
   // De preferencia uno sin inspección en las últimas 24 h, para probar que no puede salir sin ella
-  contexto.cabezal = cabezales.find((c) => libre(c) && !inspeccionados.has(c.codigo)) ?? cabezales.find(libre);
+  // Primero los libres sin inspección de hoy; si a uno se le vencieron los documentos, se prueba el siguiente
+  contexto.candidatos = [...cabezales.filter((c) => libre(c) && !inspeccionados.has(c.codigo)), ...cabezales.filter((c) => libre(c) && inspeccionados.has(c.codigo))];
+  contexto.inspeccionados = inspeccionados;
+  contexto.cabezal = contexto.candidatos[0];
   contexto.sinInspeccion = !inspeccionados.has(contexto.cabezal?.codigo);
   void hoy;
   contexto.piloto = pilotos.find((p) => !enRuta.some((v) => v.pilotoId === p.id) && new Date(p.licenciaVence) > new Date());
@@ -110,9 +113,17 @@ await paso('Cotizar el viaje (ida y regreso vacío)', async () => {
 
 await paso('Programar el viaje', async () => {
   const salida = new Date(Date.now() + 3_600_000).toISOString();
-  const r = ok(await http('POST', '/viajes', { clienteId: contexto.cliente.id, rutaId: contexto.ruta.id, cabezalId: contexto.cabezal.id, remolqueId: contexto.remolque?.id ?? null, pilotoId: contexto.piloto.id, fechaSalida: salida, carga: 'Prueba de humo', montoCobrado: contexto.precio }));
-  contexto.viaje = r.data;
-  return `${r.data.numero}${r.data.avisos.length ? ` · ${r.data.avisos.join('; ')}` : ''}`;
+  const saltados = [];
+  for (const c of contexto.candidatos) {
+    const intento = await http('POST', '/viajes', { clienteId: contexto.cliente.id, rutaId: contexto.ruta.id, cabezalId: c.id, remolqueId: contexto.remolque?.id ?? null, pilotoId: contexto.piloto.id, fechaSalida: salida, carga: 'Prueba de humo', montoCobrado: contexto.precio });
+    if (intento.status === 422 && intento.json.codigo === 'DOCUMENTO_VENCIDO') { saltados.push(`${c.codigo}: ${intento.json.message}`); continue; }
+    const r = ok(intento);
+    contexto.cabezal = c;
+    contexto.sinInspeccion = !contexto.inspeccionados.has(c.codigo);
+    contexto.viaje = r.data;
+    return `${r.data.numero} con ${c.codigo}${saltados.length ? ` (se saltó ${saltados.join('; ')})` : ''}${r.data.avisos.length ? ` · ${r.data.avisos.join('; ')}` : ''}`;
+  }
+  throw new Error(`Ningún cabezal libre tiene los documentos vigentes: ${saltados.join('; ')}`);
 });
 
 const puntos = async (remolque) => ok(await http('GET', `/inspecciones/puntos?remolque=${remolque ? 'true' : 'false'}`)).data;
@@ -274,6 +285,23 @@ await paso('Taller: orden con repuesto, cerrar libera la unidad, alertas de mant
   if (despues !== 'ACTIVO' && !/sigue con la orden/.test(cierre.message)) throw new Error(`No se liberó la unidad (${despues})`);
   const m = ok(await http('GET', '/taller/mantenimiento')).data;
   return `${o.numero} · ${cierre.message} · alertas: ${m.resumen.VENCIDO} vencidas, ${m.resumen.PROXIMO} próximas`;
+});
+
+await paso('Incidentes: multa cargada al viaje sin contarla dos veces, cierre bloqueado hasta pagar', async () => {
+  const lista = ok(await http('GET', '/viajes?limit=100')).data.viajes;
+  const v = lista.find((x) => ['EN_RUTA', 'FINALIZADO', 'PROGRAMADO'].includes(x.estado));
+  if (!v) return 'sin viaje abierto (se omite)';
+  const antes = ok(await http('GET', `/viajes/${v.id}`)).data.totalCostos;
+  const r = ok(await http('POST', '/incidentes', { tipo: 'MULTA', fecha: new Date().toISOString(), descripcion: 'Prueba de humo: multa', viajeId: v.id, autoridad: 'PMT', boleta: 'HUMO', montoMulta: 123.45, enViaje: 'CARGAR' }));
+  const despues = ok(await http('GET', `/viajes/${v.id}`)).data.totalCostos;
+  if (Math.abs(Number(despues) - Number(antes) - 123.45) > 0.01) throw new Error(`El viaje no sumó la multa (${antes} → ${despues})`);
+  espera(await http('PUT', `/incidentes/${r.data.id}/estado`, { estado: 'CERRADO', comentario: 'Prueba de humo' }), 'NO_SE_PUEDE_CERRAR');
+  const d = ok(await http('GET', `/incidentes/${r.data.id}`)).data;
+  if (Number(d.costos.ajusteCostoKm) !== 0) throw new Error('La multa del viaje se contaría dos veces en el costo por km');
+  // Se deja como estaba: se anula y se quita el gasto del viaje
+  ok(await http('PUT', `/incidentes/${r.data.id}/estado`, { estado: 'ANULADO', comentario: 'Prueba de humo' }));
+  ok(await http('DELETE', `/viajes/${v.id}/costos/${d.costoViaje.id}`));
+  return `${r.data.numero} en ${v.numero} · costo del viaje ${antes} → ${despues} → de vuelta`;
 });
 
 console.log(fallos ? rojo(`\n${fallos} paso(s) fallaron`) : verde('\nTodo en orden'));
