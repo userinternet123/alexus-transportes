@@ -45,10 +45,11 @@ export class CostoKmService {
     const inicio = sumarDias(fin, -dias);
     const rango = { gte: inicio, lte: fin };
 
-    const [viajes, ordenes, llantas, gastos, planillas, cargasSueltas] = await Promise.all([
+    const [viajes, ordenes, llantas, reencauches, gastos, planillas, cargasSueltas] = await Promise.all([
       this.prisma.viaje.findMany({ where: { estado: { in: ['FINALIZADO', 'LIQUIDADO'] }, fechaLlegada: rango }, select: { kmSalida: true, kmLlegada: true } }),
       this.prisma.ordenTrabajo.aggregate({ where: { estado: 'CERRADA', fechaCierre: rango }, _sum: { total: true } }),
       this.prisma.llanta.aggregate({ where: { fechaCompra: rango }, _sum: { precio: true } }),
+      this.prisma.reencaucheLlanta.aggregate({ where: { resultado: 'REGRESO', fechaRegreso: rango }, _sum: { costo: true } }),
       this.prisma.gasto.aggregate({ where: { estado: 'REGISTRADO', viajeId: null, fecha: rango }, _sum: { monto: true } }),
       this.prisma.planilla.findMany({ where: { estado: { in: ['APROBADA', 'PAGADA'] }, fechaInicio: rango }, select: { detalles: { select: { totalDevengado: true, bonificacionIncentivo: true, comisiones: true } } } }),
       this.prisma.cargaCombustible.aggregate({ where: { anulada: false, viajeId: null, fecha: rango }, _sum: { total: true } }),
@@ -93,7 +94,7 @@ export class CostoKmService {
 
     const partidas = [
       { concepto: 'Taller y repuestos', monto: r2(ordenes._sum.total) },
-      { concepto: 'Llantas compradas', monto: r2(llantas._sum.precio) },
+      { concepto: 'Llantas compradas y reencauches', monto: r2(D(llantas._sum.precio ?? 0).plus(D(reencauches._sum.costo ?? 0))) },
       { concepto: fuenteSueldos === 'ESTIMADO' ? 'Sueldos y bonificación (estimado)' : 'Sueldos y bonificación', monto: r2(sueldos) },
       ...partidasCargas(cargas, baseAfecta),
       ...(depreciacion.incluida ? [{ concepto: 'Depreciación de cabezales y remolques', monto: depreciacion.monto }] : []),

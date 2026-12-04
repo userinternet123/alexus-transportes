@@ -126,6 +126,7 @@ model Usuario {
   gestionesCobro      GestionCobro[]
   incidentesCreados   Incidente[]
   notasIncidente      IncidenteNota[]
+  medicionesLlanta    MedicionLlanta[]
 
   @@map("usuarios")
 }
@@ -299,7 +300,7 @@ model Tercero {
   creadoEn        DateTime    @default(now()) @map("creado_en")
   actualizadoEn   DateTime    @updatedAt @map("actualizado_en")
 
-  municipio     Municipio?     @relation(fields: [municipioId], references: [id])
+  municipio     Municipio?         @relation(fields: [municipioId], references: [id])
   gastos        Gasto[]
   tarifas       Tarifa[]
   viajes        Viaje[]
@@ -307,6 +308,7 @@ model Tercero {
   ordenesTaller OrdenTrabajo[]
   cotizaciones  Cotizacion[]
   cuentasCobrar CuentaCobrar[]
+  reencauches   ReencaucheLlanta[]
 
   @@index([nit])
   @@index([cui])
@@ -1042,25 +1044,28 @@ enum EstadoLlanta {
 
 /// Cada llanta se sigue por su serie (DOT): dónde estuvo montada, cuántos km dio y cuánto costó por km.
 model Llanta {
-  id            Int          @id @default(autoincrement())
-  codigo        String       @unique // serie / DOT / número interno
-  marcaId       Int?         @map("marca_id")
-  modelo        String?
-  medida        String // 11R22.5, 295/80R22.5...
-  precio        Decimal      @db.Decimal(14, 2)
-  fechaCompra   DateTime?    @map("fecha_compra") @db.Date
-  proveedorId   Int?         @map("proveedor_id")
-  reencauches   Int          @default(0)
-  kmAcumulados  Decimal      @default(0) @map("km_acumulados") @db.Decimal(12, 1)
-  estado        EstadoLlanta @default(EN_BODEGA)
-  motivoBaja    String?      @map("motivo_baja")
-  activo        Boolean      @default(true)
-  creadoEn      DateTime     @default(now()) @map("creado_en")
-  actualizadoEn DateTime     @updatedAt @map("actualizado_en")
+  id                   Int          @id @default(autoincrement())
+  codigo               String       @unique // serie / DOT / número interno
+  marcaId              Int?         @map("marca_id")
+  modelo               String?
+  medida               String // 11R22.5, 295/80R22.5...
+  precio               Decimal      @db.Decimal(14, 2)
+  fechaCompra          DateTime?    @map("fecha_compra") @db.Date
+  proveedorId          Int?         @map("proveedor_id")
+  reencauches          Int          @default(0)
+  kmAcumulados         Decimal      @default(0) @map("km_acumulados") @db.Decimal(12, 1)
+  profundidadInicialMm Decimal?     @map("profundidad_inicial_mm") @db.Decimal(5, 2) // labrado de nueva (o del último reencauche)
+  estado               EstadoLlanta @default(EN_BODEGA)
+  motivoBaja           String?      @map("motivo_baja")
+  activo               Boolean      @default(true)
+  creadoEn             DateTime     @default(now()) @map("creado_en")
+  actualizadoEn        DateTime     @updatedAt @map("actualizado_en")
 
-  marca     Marca?          @relation(fields: [marcaId], references: [id])
-  proveedor Tercero?        @relation(fields: [proveedorId], references: [id])
-  montajes  MontajeLlanta[]
+  marca             Marca?             @relation(fields: [marcaId], references: [id])
+  proveedor         Tercero?           @relation(fields: [proveedorId], references: [id])
+  montajes          MontajeLlanta[]
+  reencauchesHechos ReencaucheLlanta[]
+  mediciones        MedicionLlanta[]
 
   @@map("llantas")
 }
@@ -1078,11 +1083,14 @@ model MontajeLlanta {
   kmRetiro      Decimal?  @map("km_retiro") @db.Decimal(12, 1)
   profundidadMm Decimal?  @map("profundidad_mm") @db.Decimal(5, 2) // al retirar o en inspección
   motivoRetiro  String?   @map("motivo_retiro")
+  vida          Int       @default(0) // 0 = nueva, 1 = primer reencauche…
+  destinoRetiro String?   @map("destino_retiro") // BODEGA | REENCAUCHE | DESECHO
   creadoEn      DateTime  @default(now()) @map("creado_en")
 
-  llanta   Llanta    @relation(fields: [llantaId], references: [id])
-  cabezal  Cabezal?  @relation(fields: [cabezalId], references: [id])
-  remolque Remolque? @relation(fields: [remolqueId], references: [id])
+  llanta     Llanta           @relation(fields: [llantaId], references: [id])
+  cabezal    Cabezal?         @relation(fields: [cabezalId], references: [id])
+  remolque   Remolque?        @relation(fields: [remolqueId], references: [id])
+  mediciones MedicionLlanta[]
 
   @@index([llantaId])
   @@index([cabezalId, fechaRetiro])
@@ -1691,4 +1699,47 @@ model IncidenteNota {
 
   @@index([incidenteId])
   @@map("incidentes_notas")
+}
+
+/// Reencauche de una llanta: se envía, regresa con su costo (nueva vida) o se rechaza el casco (se desecha).
+model ReencaucheLlanta {
+  id            Int       @id @default(autoincrement())
+  llantaId      Int       @map("llanta_id")
+  vida          Int // la vida que empieza si regresa: 1 = primer reencauche…
+  proveedorId   Int?      @map("proveedor_id")
+  fechaEnvio    DateTime  @map("fecha_envio") @db.Date
+  fechaRegreso  DateTime? @map("fecha_regreso") @db.Date
+  resultado     String    @default("ENVIADA") // ENVIADA | REGRESO | RECHAZADA
+  costo         Decimal?  @db.Decimal(14, 2)
+  profundidadMm Decimal?  @map("profundidad_mm") @db.Decimal(5, 2) // labrado con que regresa
+  documento     String?
+  notas         String?
+  creadoEn      DateTime  @default(now()) @map("creado_en")
+
+  llanta    Llanta   @relation(fields: [llantaId], references: [id])
+  proveedor Tercero? @relation(fields: [proveedorId], references: [id])
+
+  @@index([llantaId])
+  @@index([resultado])
+  @@map("reencauches_llanta")
+}
+
+/// Medición de profundidad (y presión) de una llanta montada, para saber cuándo retirarla o rotarla.
+model MedicionLlanta {
+  id            Int      @id @default(autoincrement())
+  llantaId      Int      @map("llanta_id")
+  montajeId     Int?     @map("montaje_id")
+  fecha         DateTime @db.Date
+  km            Decimal? @db.Decimal(12, 1)
+  profundidadMm Decimal  @map("profundidad_mm") @db.Decimal(5, 2)
+  presionPsi    Int?     @map("presion_psi")
+  usuarioId     Int      @map("usuario_id")
+  creadoEn      DateTime @default(now()) @map("creado_en")
+
+  llanta  Llanta         @relation(fields: [llantaId], references: [id])
+  montaje MontajeLlanta? @relation(fields: [montajeId], references: [id])
+  usuario Usuario        @relation(fields: [usuarioId], references: [id])
+
+  @@index([llantaId, fecha])
+  @@map("mediciones_llanta")
 }

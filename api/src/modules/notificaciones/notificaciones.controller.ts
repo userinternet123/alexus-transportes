@@ -15,6 +15,7 @@ import { LicenciaService } from '../licencia/licencia.service';
 import { CobrosService } from '../cobros/cobros.service';
 import { TallerService } from '../taller/taller.service';
 import { IncidentesService } from '../incidentes/incidentes.service';
+import { LlantasService } from '../llantas/llantas.service';
 
 export interface Notificacion {
   id: string;
@@ -39,6 +40,7 @@ export class NotificacionesController {
     private readonly cobros: CobrosService,
     private readonly taller: TallerService,
     private readonly incidentes: IncidentesService,
+    private readonly llantas: LlantasService,
   ) {}
 
   @Get()
@@ -90,6 +92,8 @@ export class NotificacionesController {
     if (puede('mantenimiento.ver') && ctx.sucursalId) lista.push(...(await this.taller.avisos(ctx)));
     // Incidentes: multas por pagar, reclamos quietos, descuentos a pilotos y graves abiertos
     if (puede('incidentes.ver') && ctx.sucursalId) lista.push(...(await this.incidentes.avisos(ctx.sucursalId)));
+    // Llantas: labrado en el mínimo o cerca, reencauches que no regresan
+    if (puede('llantas.ver')) lista.push(...(await this.llantas.avisos()));
     // Hechos de la última semana (pedido enviado, recibido…)
     lista.push(...(await this.notificaciones.eventosRecientes(ctx, puede)));
     // Visto / no visto (por usuario): las no vistas primero; las vistas siguen abajo, en gris

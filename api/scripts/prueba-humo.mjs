@@ -304,5 +304,24 @@ await paso('Incidentes: multa cargada al viaje sin contarla dos veces, cierre bl
   return `${r.data.numero} en ${v.numero} · costo del viaje ${antes} → ${despues} → de vuelta`;
 });
 
+await paso('Llantas: mapa de la unidad, reglas de montaje y rendimiento por marca', async () => {
+  const cabs = ok(await http('GET', '/flota/cabezales?limit=0')).data;
+  const c = cabs.find((x) => x.codigo === 'C-01') ?? cabs[0];
+  if (!c) return 'sin cabezales (se omite)';
+  const m = ok(await http('GET', `/gestion-llantas/mapa?cabezalId=${c.id}`)).data;
+  const esperadas = 2 + 4 * (m.unidad.ejes - 1);
+  if (m.posiciones.length !== esperadas) throw new Error(`${c.codigo}: ${m.posiciones.length} posiciones, se esperaban ${esperadas}`);
+  const montada = m.posiciones.find((p) => p.llanta);
+  if (montada) {
+    // Una llanta montada no se puede volver a montar, y una posición fuera del mapa se rechaza
+    espera(await http('POST', `/gestion-llantas/${montada.llanta.id}/montar`, { cabezalId: c.id, posicion: montada.posicion, fecha: new Date().toISOString().slice(0, 10) }), 'LLANTA_NO_DISPONIBLE');
+    espera(await http('POST', `/gestion-llantas/${montada.llanta.id}/rotar`, { cabezalId: c.id, posicion: 'E9-IE', fecha: new Date().toISOString().slice(0, 10) }), 'POSICION_INVALIDA');
+    const d = ok(await http('GET', `/gestion-llantas/${montada.llanta.id}`)).data;
+    if (!d.vidas?.length) throw new Error('La llanta no trae sus vidas');
+  }
+  const r = ok(await http('GET', '/gestion-llantas/rendimiento')).data;
+  return `${c.codigo}: ${m.posiciones.filter((p) => p.llanta).length}/${esperadas} posiciones con llanta · ${r.length} marca(s)/medida(s) en rendimiento`;
+});
+
 console.log(fallos ? rojo(`\n${fallos} paso(s) fallaron`) : verde('\nTodo en orden'));
 process.exit(fallos ? 1 : 0);

@@ -72,8 +72,8 @@ export const MENU_ITEMS = {
     {
       label: 'Llantas', name: 'mod-llantas', icon: CircleDot, tag: 'llantas.ver',
       submenu: [
-        catalogo('llantas', 'Llantas', 'llantas.ver'),
-        // Fase 3: montajes, rotaciones y costo por km
+        pantalla('llantas-control', 'Mapa, vidas y costo por km', 'llantas-control', 'llantas.ver'),
+        catalogo('llantas', 'Registro de llantas', 'llantas.ver'),
       ],
     },
     {

@@ -117,15 +117,19 @@ async function main() {
   }
   for (const r of remolques) await prisma.documentoVehiculo.create({ data: { remolqueId: r.id, tipo: 'TARJETA_CIRCULACION', numero: `TC-${r.codigo}`, emisor: 'SAT', vence: ymd(-200) } });
 
-  // Llantas: 10 montadas en C-01 (posiciones) y 4 en bodega; 3 ya retiradas con km acumulados
+  // Llantas: 10 montadas en C-01 (posiciones) con su labrado medido, 4 en bodega, 1 en reencauche; 3 ya retiradas con km acumulados
   const medidas = ['11R22.5', '295/80R22.5'];
   const marcasLlanta = ['Michelin', 'Bridgestone', 'Goodyear'];
   const posiciones = ['E1-I', 'E1-D', 'E2-IE', 'E2-II', 'E2-DI', 'E2-DE', 'E3-IE', 'E3-II', 'E3-DI', 'E3-DE'];
   for (let i = 0; i < 10; i += 1) {
-    const l = await prisma.llanta.create({ data: { codigo: `DOT${2024}${1000 + i}`, marcaId: marcas[marcasLlanta[i % 3]], medida: medidas[i % 2], precio: D(3200 + (i % 3) * 400), fechaCompra: ymd(180), proveedorId: proveedor.id, estado: 'MONTADA' } });
-    await prisma.montajeLlanta.create({ data: { llantaId: l.id, cabezalId: cabezales[0].id, posicion: posiciones[i], fechaMontaje: ymd(180), kmMontaje: D(300000) } });
+    const l = await prisma.llanta.create({ data: { codigo: `DOT${2024}${1000 + i}`, marcaId: marcas[marcasLlanta[i % 3]], medida: medidas[i % 2], precio: D(3200 + (i % 3) * 400), fechaCompra: ymd(180), proveedorId: proveedor.id, estado: 'MONTADA', profundidadInicialMm: D(17) } });
+    const mo = await prisma.montajeLlanta.create({ data: { llantaId: l.id, cabezalId: cabezales[0].id, posicion: posiciones[i], fechaMontaje: ymd(180), kmMontaje: D(300000) } });
+    // Una (eje 2, derecha interior) cerca del mínimo para que se vea el aviso
+    await prisma.medicionLlanta.create({ data: { llantaId: l.id, montajeId: mo.id, fecha: ymd(15), km: D(302800), profundidadMm: D([11, 10.5, 9, 8.5, 4.5, 10, 12, 11.5, 9.5, 10][i]), presionPsi: 105, usuarioId: admin.id } });
   }
-  for (let i = 0; i < 4; i += 1) await prisma.llanta.create({ data: { codigo: `DOT${2026}${2000 + i}`, marcaId: marcas[marcasLlanta[i % 3]], medida: medidas[0], precio: D(3400), fechaCompra: ymd(20), proveedorId: proveedor.id, estado: 'EN_BODEGA' } });
+  for (let i = 0; i < 4; i += 1) await prisma.llanta.create({ data: { codigo: `DOT${2026}${2000 + i}`, marcaId: marcas[marcasLlanta[i % 3]], medida: medidas[0], precio: D(3400), fechaCompra: ymd(20), proveedorId: proveedor.id, estado: 'EN_BODEGA', profundidadInicialMm: D(17) } });
+  const casco = await prisma.llanta.create({ data: { codigo: 'DOT20233100', marcaId: marcas.Michelin, medida: medidas[0], precio: D(3300), fechaCompra: ymd(500), proveedorId: proveedor.id, estado: 'EN_REENCAUCHE', kmAcumulados: D(88000) } });
+  await prisma.reencaucheLlanta.create({ data: { llantaId: casco.id, vida: 1, proveedorId: proveedor.id, fechaEnvio: ymd(12), resultado: 'ENVIADA', profundidadMm: D(4), documento: 'ENV-0412' } });
   for (let i = 0; i < 3; i += 1) await prisma.llanta.create({ data: { codigo: `DOT${2023}${3000 + i}`, marcaId: marcas[marcasLlanta[i]], medida: medidas[0], precio: D(3000 + i * 300), fechaCompra: ymd(700), estado: 'DESECHADA', kmAcumulados: D(60000 + i * 18000), motivoBaja: 'Desgaste' } });
 
   // Repuestos
