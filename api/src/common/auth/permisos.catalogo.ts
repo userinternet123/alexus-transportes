@@ -77,12 +77,6 @@ export const PERMISOS: Record<string, { modulo: string; descripcion: string }> =
   'llantas.editar': { modulo: 'Llantas', descripcion: 'Montar, rotar, retirar y reencauchar llantas' },
   'llantas.eliminar': { modulo: 'Llantas', descripcion: 'Desechar llantas' },
 
-  // Incidentes y multas
-  'incidentes.ver': { modulo: 'Incidentes', descripcion: 'Ver incidentes, multas y su costo' },
-  'incidentes.registrar': { modulo: 'Incidentes', descripcion: 'Registrar multas, accidentes, robos, daños y reclamos' },
-  'incidentes.gestionar': { modulo: 'Incidentes', descripcion: 'Registrar pagos, reclamos al seguro, descuentos al piloto y cerrar incidentes' },
-  'incidentes.anular': { modulo: 'Incidentes', descripcion: 'Anular incidentes (con motivo)' },
-
   // Mantenimiento
   'mantenimiento.ver': { modulo: 'Mantenimiento', descripcion: 'Ver órdenes de trabajo y alertas' },
   'mantenimiento.crear': { modulo: 'Mantenimiento', descripcion: 'Abrir órdenes de trabajo' },
@@ -96,6 +90,9 @@ export const PERMISOS: Record<string, { modulo: string; descripcion: string }> =
   'gastos.registrar': { modulo: 'Finanzas', descripcion: 'Registrar gastos de operación' },
   'gastos.anular': { modulo: 'Finanzas', descripcion: 'Anular gastos (con motivo)' },
   'finanzas.costos': { modulo: 'Finanzas', descripcion: 'Ver costos, utilidades y márgenes (gerencia y dueño)' },
+  'incidentes.ver': { modulo: 'Incidentes', descripcion: 'Ver accidentes, multas, robos y daños' },
+  'incidentes.registrar': { modulo: 'Incidentes', descripcion: 'Registrar incidentes y multas' },
+  'incidentes.editar': { modulo: 'Incidentes', descripcion: 'Actualizar incidentes: pago de multas, seguro, descuentos, cierre y anulación' },
   'cobros.ver': { modulo: 'Finanzas', descripcion: 'Ver cuentas por cobrar, antigüedad de saldos y viajes sin facturar' },
   'cobros.facturar': { modulo: 'Finanzas', descripcion: 'Registrar cuentas por cobrar (facturar viajes)' },
   'cobros.abonar': { modulo: 'Finanzas', descripcion: 'Registrar abonos: pagos, retenciones y descuentos' },
@@ -138,7 +135,8 @@ export const ROLES_BASE: Record<string, { descripcion: string; permisos: string[
     permisos: [
       'catalogos.ver', 'terceros.ver', 'terceros.crear', 'terceros.editar', 'tarifas.ver', 'flota.ver', 'pilotos.ver',
       'viajes.ver', 'viajes.crear', 'viajes.editar', 'viajes.costos', 'viajes.anticipos', 'viajes.reportar', 'viajes.cerrar', 'viajes.cotizar',
-      'inspecciones.ver', 'inspecciones.registrar', 'casos.ver', 'casos.crear', 'combustible.ver', 'combustible.registrar', 'mantenimiento.ver', 'llantas.ver', 'incidentes.ver', 'incidentes.registrar', 'reportes.viajes', 'reportes.flota',
+      'inspecciones.ver', 'inspecciones.registrar', 'casos.ver', 'casos.crear', 'combustible.ver', 'combustible.registrar', 'mantenimiento.ver', 'llantas.ver', 'reportes.viajes', 'reportes.flota',
+      'incidentes.ver', 'incidentes.registrar', 'incidentes.editar',
     ],
   },
   PILOTO: {
@@ -154,7 +152,8 @@ export const ROLES_BASE: Record<string, { descripcion: string; permisos: string[
     permisos: [
       'catalogos.ver', 'terceros.ver', 'viajes.ver', 'viajes.costos', 'viajes.anticipos', 'viajes.liquidar', 'gastos.ver', 'gastos.registrar', 'gastos.anular', 'finanzas.costos',
       'finanzas.depreciacion.ver', 'finanzas.depreciacion.crear', 'finanzas.depreciacion.editar', 'finanzas.depreciacion.eliminar',
-      'cobros.ver', 'cobros.facturar', 'cobros.abonar', 'cobros.gestionar', 'cobros.anular', 'incidentes.ver', 'incidentes.gestionar',
+      'cobros.ver', 'cobros.facturar', 'cobros.abonar', 'cobros.gestionar', 'cobros.anular',
+      'incidentes.ver', 'incidentes.editar',
       'reportes.viajes', 'reportes.flota', 'reportes.mantenimiento', 'reportes.financieros', 'reportes.rrhh', 'reportes.tablero',
       'rrhh.empleados.ver', 'rrhh.asistencia', 'rrhh.ausencias', 'rrhh.planilla.ver', 'rrhh.planilla.generar',
     ],

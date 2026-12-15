@@ -91,7 +91,10 @@ await paso('Datos de prueba disponibles', async () => {
   const inspeccionados = new Set(ok(await http('GET', `/inspecciones?desde=${ayer}`)).data.inspecciones.map((i) => i.cabezal));
   const libre = (c) => c.estado === 'ACTIVO' && !enRuta.some((v) => v.cabezal === c.codigo);
   // De preferencia uno sin inspección en las últimas 24 h, para probar que no puede salir sin ella
-  contexto.cabezal = cabezales.find((c) => libre(c) && !inspeccionados.has(c.codigo)) ?? cabezales.find(libre);
+  // Primero los libres sin inspección de hoy; si a uno se le vencieron los documentos, se prueba el siguiente
+  contexto.candidatos = [...cabezales.filter((c) => libre(c) && !inspeccionados.has(c.codigo)), ...cabezales.filter((c) => libre(c) && inspeccionados.has(c.codigo))];
+  contexto.inspeccionados = inspeccionados;
+  contexto.cabezal = contexto.candidatos[0];
   contexto.sinInspeccion = !inspeccionados.has(contexto.cabezal?.codigo);
   void hoy;
   contexto.piloto = pilotos.find((p) => !enRuta.some((v) => v.pilotoId === p.id) && new Date(p.licenciaVence) > new Date());
@@ -110,9 +113,17 @@ await paso('Cotizar el viaje (ida y regreso vacío)', async () => {
 
 await paso('Programar el viaje', async () => {
   const salida = new Date(Date.now() + 3_600_000).toISOString();
-  const r = ok(await http('POST', '/viajes', { clienteId: contexto.cliente.id, rutaId: contexto.ruta.id, cabezalId: contexto.cabezal.id, remolqueId: contexto.remolque?.id ?? null, pilotoId: contexto.piloto.id, fechaSalida: salida, carga: 'Prueba de humo', montoCobrado: contexto.precio }));
-  contexto.viaje = r.data;
-  return `${r.data.numero}${r.data.avisos.length ? ` · ${r.data.avisos.join('; ')}` : ''}`;
+  const saltados = [];
+  for (const c of contexto.candidatos) {
+    const intento = await http('POST', '/viajes', { clienteId: contexto.cliente.id, rutaId: contexto.ruta.id, cabezalId: c.id, remolqueId: contexto.remolque?.id ?? null, pilotoId: contexto.piloto.id, fechaSalida: salida, carga: 'Prueba de humo', montoCobrado: contexto.precio });
+    if (intento.status === 422 && intento.json.codigo === 'DOCUMENTO_VENCIDO') { saltados.push(`${c.codigo}: ${intento.json.message}`); continue; }
+    const r = ok(intento);
+    contexto.cabezal = c;
+    contexto.sinInspeccion = !contexto.inspeccionados.has(c.codigo);
+    contexto.viaje = r.data;
+    return `${r.data.numero} con ${c.codigo}${saltados.length ? ` (se saltó ${saltados.join('; ')})` : ''}${r.data.avisos.length ? ` · ${r.data.avisos.join('; ')}` : ''}`;
+  }
+  throw new Error(`Ningún cabezal libre tiene los documentos vigentes: ${saltados.join('; ')}`);
 });
 
 const puntos = async (remolque) => ok(await http('GET', `/inspecciones/puntos?remolque=${remolque ? 'true' : 'false'}`)).data;
@@ -276,49 +287,40 @@ await paso('Taller: orden con repuesto, cerrar libera la unidad, alertas de mant
   return `${o.numero} · ${cierre.message} · alertas: ${m.resumen.VENCIDO} vencidas, ${m.resumen.PROXIMO} próximas`;
 });
 
-await paso('Incidentes: multa con pago, accidente con orden, seguro y descuento al piloto en planilla', async () => {
-  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guatemala' }).format(new Date()); // día de Guatemala (el API rechaza fechas futuras)
-  const cab = ok(await http('GET', '/flota/cabezales?limit=0')).data.find((c) => c.estado === 'ACTIVO');
-  const pil = ok(await http('GET', '/pilotos?limit=0')).data[0];
-  if (!cab || !pil) return 'sin cabezal o piloto (se omite)';
-  espera(await http('POST', '/incidentes', { tipo: 'MULTA', fecha: hoy, descripcion: 'Multa sin monto' }), 'VALIDACION');
-  const m = ok(await http('POST', '/incidentes', { tipo: 'MULTA', fecha: hoy, descripcion: 'Prueba de humo: exceso de velocidad', cabezalId: cab.id, pilotoId: pil.id, montoMulta: 400, fechaLimitePago: hoy })).data;
-  espera(await http('PUT', `/incidentes/${m.id}/estado`, { estado: 'CERRADO', comentario: 'sin pagar' }), 'MULTA_SIN_PAGAR');
-  ok(await http('PUT', `/incidentes/${m.id}/gestion`, { pagadoEn: hoy, montoPagado: 300, responsable: 'EMPRESA' }));
-  ok(await http('PUT', `/incidentes/${m.id}/estado`, { estado: 'CERRADO', comentario: 'Pagada con descuento' }));
-  const a = ok(await http('POST', '/incidentes', { tipo: 'ACCIDENTE', fecha: hoy, descripcion: 'Prueba de humo: golpe en defensa', cabezalId: cab.id, pilotoId: pil.id, costoDanos: 3000, abrirOrden: true }));
-  espera(await http('PUT', `/incidentes/${a.data.id}/gestion`, { descuentoPiloto: 600 }), 'RESPONSABLE');
-  ok(await http('PUT', `/incidentes/${a.data.id}/gestion`, { responsable: 'PILOTO', descuentoPiloto: 600, cuotasDescuento: 2, aseguradora: 'Seguros de prueba', estadoReclamo: 'PRESENTADO' }));
-  const d = ok(await http('GET', `/incidentes/${a.data.id}`)).data;
-  if (!d.ordenTrabajo) throw new Error('No abrió la orden de taller');
-  const r = ok(await http('GET', '/incidentes/resumen')).data;
-  // Se deja como estaba: la orden se anula y el incidente también
-  ok(await http('PUT', `/taller/ordenes/${d.ordenTrabajo.id}/estado`, { estado: 'ANULADA', comentario: 'Prueba de humo' }));
-  ok(await http('PUT', `/incidentes/${a.data.id}/estado`, { estado: 'ANULADO', comentario: 'Prueba de humo' }));
-  return `${m.numero} pagada y cerrada · ${a.data.numero} con ${d.ordenTrabajo.numero}, neto Q${Number(d.neto).toFixed(2)} · ${r.totales.incidentes} incidentes en el año`;
+await paso('Incidentes: multa cargada al viaje sin contarla dos veces, cierre bloqueado hasta pagar', async () => {
+  const lista = ok(await http('GET', '/viajes?limit=100')).data.viajes;
+  const v = lista.find((x) => ['EN_RUTA', 'FINALIZADO', 'PROGRAMADO'].includes(x.estado));
+  if (!v) return 'sin viaje abierto (se omite)';
+  const antes = ok(await http('GET', `/viajes/${v.id}`)).data.totalCostos;
+  const r = ok(await http('POST', '/incidentes', { tipo: 'MULTA', fecha: new Date().toISOString(), descripcion: 'Prueba de humo: multa', viajeId: v.id, autoridad: 'PMT', boleta: 'HUMO', montoMulta: 123.45, enViaje: 'CARGAR' }));
+  const despues = ok(await http('GET', `/viajes/${v.id}`)).data.totalCostos;
+  if (Math.abs(Number(despues) - Number(antes) - 123.45) > 0.01) throw new Error(`El viaje no sumó la multa (${antes} → ${despues})`);
+  espera(await http('PUT', `/incidentes/${r.data.id}/estado`, { estado: 'CERRADO', comentario: 'Prueba de humo' }), 'NO_SE_PUEDE_CERRAR');
+  const d = ok(await http('GET', `/incidentes/${r.data.id}`)).data;
+  if (Number(d.costos.ajusteCostoKm) !== 0) throw new Error('La multa del viaje se contaría dos veces en el costo por km');
+  // Se deja como estaba: se anula y se quita el gasto del viaje
+  ok(await http('PUT', `/incidentes/${r.data.id}/estado`, { estado: 'ANULADO', comentario: 'Prueba de humo' }));
+  ok(await http('DELETE', `/viajes/${v.id}/costos/${d.costoViaje.id}`));
+  return `${r.data.numero} en ${v.numero} · costo del viaje ${antes} → ${despues} → de vuelta`;
 });
 
-await paso('Llantas: montar, medir, rotar, retirar a reencauche y volver; rendimiento por marca', async () => {
-  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guatemala' }).format(new Date()); // día de Guatemala (el API rechaza fechas futuras)
-  const t = ok(await http('GET', '/llantas-control/tablero?estado=EN_BODEGA')).data;
-  const l = t.filas[0];
-  const cab = ok(await http('GET', '/flota/cabezales?limit=0')).data.find((c) => c.estado === 'ACTIVO' && c.codigo !== 'C-01') ?? null;
-  if (!l || !cab) return 'sin llantas en bodega o cabezal (se omite)';
-  const u = ok(await http('GET', `/llantas-control/unidad?cabezalId=${cab.id}`)).data;
-  const libres = u.posiciones.filter((p) => !p.llanta && p.posicion !== 'REP');
-  if (libres.length < 2) return 'sin posiciones libres (se omite)';
-  ok(await http('POST', `/llantas-control/${l.id}/montar`, { cabezalId: cab.id, posicion: libres[0].posicion, fecha: hoy }));
-  espera(await http('POST', `/llantas-control/${l.id}/montar`, { cabezalId: cab.id, posicion: libres[1].posicion, fecha: hoy }), 'LLANTA_NO_DISPONIBLE');
-  const mm = Number(l.profundidadInicialMm ?? 18);
-  espera(await http('POST', `/llantas-control/${l.id}/medicion`, { fecha: hoy, profundidadMm: mm + 1 }), 'MEDICION_INVALIDA');
-  ok(await http('POST', `/llantas-control/${l.id}/medicion`, { fecha: hoy, profundidadMm: mm - 1, presionPsi: 110 }));
-  ok(await http('POST', `/llantas-control/${l.id}/rotar`, { cabezalId: cab.id, posicion: libres[1].posicion, fecha: hoy }));
-  ok(await http('POST', `/llantas-control/${l.id}/retirar`, { fecha: hoy, motivo: 'Prueba de humo', destino: 'EN_REENCAUCHE', profundidadMm: mm - 2 }));
-  ok(await http('POST', `/llantas-control/${l.id}/reencauche`, { fecha: hoy, costo: 1200, profundidadMm: 15 }));
-  const h = ok(await http('GET', `/llantas-control/${l.id}/historial`)).data;
-  if (h.estado !== 'EN_BODEGA' || h.reencauches < 1 || h.montajes.length < 2) throw new Error(`Historial inesperado: ${h.estado}, ${h.montajes.length} montajes`);
-  const pm = ok(await http('GET', '/llantas-control/por-marca')).data;
-  return `${l.codigo}: ${h.montajes.length} montajes, ${h.mediciones.length} mediciones, reencauche ${h.reencauches} · ${pm.length} marcas comparadas · alertas: ${t.resumen.CAMBIAR} cambiar, ${t.resumen.PRONTO} pronto`;
+await paso('Llantas: mapa de la unidad, reglas de montaje y rendimiento por marca', async () => {
+  const cabs = ok(await http('GET', '/flota/cabezales?limit=0')).data;
+  const c = cabs.find((x) => x.codigo === 'C-01') ?? cabs[0];
+  if (!c) return 'sin cabezales (se omite)';
+  const m = ok(await http('GET', `/gestion-llantas/mapa?cabezalId=${c.id}`)).data;
+  const esperadas = 2 + 4 * (m.unidad.ejes - 1);
+  if (m.posiciones.length !== esperadas) throw new Error(`${c.codigo}: ${m.posiciones.length} posiciones, se esperaban ${esperadas}`);
+  const montada = m.posiciones.find((p) => p.llanta);
+  if (montada) {
+    // Una llanta montada no se puede volver a montar, y una posición fuera del mapa se rechaza
+    espera(await http('POST', `/gestion-llantas/${montada.llanta.id}/montar`, { cabezalId: c.id, posicion: montada.posicion, fecha: new Date().toISOString().slice(0, 10) }), 'LLANTA_NO_DISPONIBLE');
+    espera(await http('POST', `/gestion-llantas/${montada.llanta.id}/rotar`, { cabezalId: c.id, posicion: 'E9-IE', fecha: new Date().toISOString().slice(0, 10) }), 'POSICION_INVALIDA');
+    const d = ok(await http('GET', `/gestion-llantas/${montada.llanta.id}`)).data;
+    if (!d.vidas?.length) throw new Error('La llanta no trae sus vidas');
+  }
+  const r = ok(await http('GET', '/gestion-llantas/rendimiento')).data;
+  return `${c.codigo}: ${m.posiciones.filter((p) => p.llanta).length}/${esperadas} posiciones con llanta · ${r.length} marca(s)/medida(s) en rendimiento`;
 });
 
 await paso('Planilla con horas extra, pago por viajes y descuentos por incidentes', async () => {

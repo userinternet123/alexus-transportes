@@ -50,7 +50,7 @@ function AppRouter() {
           <Route path="casos" element={<Casos />} />
           <Route path="taller" element={<Taller />} />
           <Route path="incidentes" element={<Incidentes />} />
-          <Route path="control-llantas" element={<Llantas />} />
+          <Route path="llantas-control" element={<Llantas />} />
           <Route path="planilla" element={<Planilla />} />
 
           {/* Gerencia, finanzas y reportes */}

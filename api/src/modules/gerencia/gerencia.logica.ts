@@ -43,7 +43,7 @@ export const PARTIDAS = ['combustible', 'viaje', 'piloto', 'taller', 'llantas', 
 export type Partida = (typeof PARTIDAS)[number];
 export const NOMBRE_PARTIDA: Record<Partida, string> = {
   combustible: 'Combustible', viaje: 'Peajes, viáticos y otros del viaje', piloto: 'Piloto (sueldo y bono por viaje)', taller: 'Taller y repuestos',
-  llantas: 'Llantas', incidentes: 'Incidentes y multas', depreciacion: 'Depreciación', documentos: 'Seguros y documentos', generales: 'Gastos generales',
+  llantas: 'Llantas', incidentes: 'Incidentes y multas (neto, sin taller)', depreciacion: 'Depreciación', documentos: 'Seguros y documentos', generales: 'Gastos generales',
 };
 
 export interface EntradaTco {

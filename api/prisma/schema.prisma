@@ -125,7 +125,8 @@ model Usuario {
   cuentasCobrar       CuentaCobrar[]
   abonosCobro         AbonoCobro[]
   gestionesCobro      GestionCobro[]
-  incidentes          Incidente[]
+  incidentesCreados   Incidente[]
+  notasIncidente      IncidenteNota[]
   medicionesLlanta    MedicionLlanta[]
 
   @@map("usuarios")
@@ -900,6 +901,7 @@ model CostoViaje {
   carga         CargaCombustible? @relation(fields: [cargaId], references: [id])
   archivo       Archivo?          @relation(fields: [archivoId], references: [id])
   registradoPor Usuario           @relation(fields: [registradoPorId], references: [id])
+  incidente     Incidente?
 
   @@index([viajeId])
   @@map("costos_viaje")
@@ -1055,9 +1057,7 @@ model Llanta {
   proveedorId          Int?         @map("proveedor_id")
   reencauches          Int          @default(0)
   kmAcumulados         Decimal      @default(0) @map("km_acumulados") @db.Decimal(12, 1)
-  profundidadInicialMm Decimal?     @map("profundidad_inicial_mm") @db.Decimal(5, 2) // labrado nueva (o al reencauchar)
-  kmEsperados          Int?         @map("km_esperados") // vida esperada por vida (nueva o reencauche)
-  costoReencauches     Decimal      @default(0) @map("costo_reencauches") @db.Decimal(14, 2)
+  profundidadInicialMm Decimal?     @map("profundidad_inicial_mm") @db.Decimal(5, 2) // labrado de nueva (o del último reencauche)
   estado               EstadoLlanta @default(EN_BODEGA)
   motivoBaja           String?      @map("motivo_baja")
   activo               Boolean      @default(true)
@@ -1067,8 +1067,8 @@ model Llanta {
   marca             Marca?             @relation(fields: [marcaId], references: [id])
   proveedor         Tercero?           @relation(fields: [proveedorId], references: [id])
   montajes          MontajeLlanta[]
-  mediciones        MedicionLlanta[]
   reencauchesHechos ReencaucheLlanta[]
+  mediciones        MedicionLlanta[]
 
   @@map("llantas")
 }
@@ -1086,6 +1086,8 @@ model MontajeLlanta {
   kmRetiro      Decimal?  @map("km_retiro") @db.Decimal(12, 1)
   profundidadMm Decimal?  @map("profundidad_mm") @db.Decimal(5, 2) // al retirar o en inspección
   motivoRetiro  String?   @map("motivo_retiro")
+  vida          Int       @default(0) // 0 = nueva, 1 = primer reencauche…
+  destinoRetiro String?   @map("destino_retiro") // BODEGA | REENCAUCHE | DESECHO
   creadoEn      DateTime  @default(now()) @map("creado_en")
 
   llanta     Llanta           @relation(fields: [llantaId], references: [id])
@@ -1096,45 +1098,6 @@ model MontajeLlanta {
   @@index([llantaId])
   @@index([cabezalId, fechaRetiro])
   @@map("montajes_llanta")
-}
-
-/// Medición de labrado (mm) y presión de una llanta, en bodega o montada.
-model MedicionLlanta {
-  id            Int      @id @default(autoincrement())
-  llantaId      Int      @map("llanta_id")
-  montajeId     Int?     @map("montaje_id")
-  fecha         DateTime @db.Date
-  km            Decimal? @db.Decimal(12, 1) // odómetro de la unidad al medir
-  profundidadMm Decimal  @map("profundidad_mm") @db.Decimal(5, 2)
-  presionPsi    Decimal? @map("presion_psi") @db.Decimal(5, 1)
-  observacion   String?
-  creadoPorId   Int      @map("creado_por_id")
-  creadoEn      DateTime @default(now()) @map("creado_en")
-
-  llanta    Llanta         @relation(fields: [llantaId], references: [id])
-  montaje   MontajeLlanta? @relation(fields: [montajeId], references: [id])
-  creadoPor Usuario        @relation(fields: [creadoPorId], references: [id])
-
-  @@index([llantaId, fecha])
-  @@map("mediciones_llanta")
-}
-
-/// Reencauche: la llanta vuelve a servir con nuevo labrado; su costo se suma al de la llanta.
-model ReencaucheLlanta {
-  id          Int      @id @default(autoincrement())
-  llantaId    Int      @map("llanta_id")
-  fecha       DateTime @db.Date
-  proveedorId Int?     @map("proveedor_id")
-  costo       Decimal  @db.Decimal(14, 2)
-  documento   String?
-  kmAlEnviar  Decimal  @map("km_al_enviar") @db.Decimal(12, 1) // km acumulados de la llanta al reencaucharla
-  creadoEn    DateTime @default(now()) @map("creado_en")
-
-  llanta    Llanta   @relation(fields: [llantaId], references: [id])
-  proveedor Tercero? @relation(fields: [proveedorId], references: [id])
-
-  @@index([llantaId])
-  @@map("reencauches_llanta")
 }
 
 // ─────────────────────────────── MANTENIMIENTO ──────────────────────────────
@@ -1307,6 +1270,7 @@ model Caso {
   notas        CasoNota[]
   evidencias   Evidencia[]
   eventos      EventoViaje[]
+  incidente    Incidente?
 
   @@index([estado, venceEn])
   @@index([cabezalId, estado])
@@ -1379,6 +1343,7 @@ model Evidencia {
   eventoViajeId Int?      @map("evento_viaje_id")
   casoId        Int?      @map("caso_id")
   inspeccionId  Int?      @map("inspeccion_id")
+  incidenteId   Int?      @map("incidente_id")
   descripcion   String?
   latitud       Decimal?  @db.Decimal(9, 6)
   longitud      Decimal?  @db.Decimal(9, 6)
@@ -1390,11 +1355,13 @@ model Evidencia {
   eventoViaje EventoViaje? @relation(fields: [eventoViajeId], references: [id], onDelete: Cascade)
   caso        Caso?        @relation(fields: [casoId], references: [id], onDelete: Cascade)
   inspeccion  Inspeccion?  @relation(fields: [inspeccionId], references: [id], onDelete: Cascade)
+  incidente   Incidente?   @relation(fields: [incidenteId], references: [id], onDelete: Cascade)
   creadoPor   Usuario      @relation(fields: [creadoPorId], references: [id])
 
   @@index([eventoViajeId])
   @@index([casoId])
   @@index([inspeccionId])
+  @@index([incidenteId])
   @@map("evidencias")
 }
 
@@ -1621,15 +1588,15 @@ model GestionCobro {
   @@map("gestiones_cobro")
 }
 
-// ─────────────────────────── INCIDENTES Y MULTAS ────────────────────────────
+// ─────────────────────────────── INCIDENTES Y MULTAS ─────────────────────────
 
 enum TipoIncidente {
-  MULTA
   ACCIDENTE
+  MULTA
   ROBO
   DANO_CARGA
-  AVERIA_EN_RUTA
-  RECLAMO_CLIENTE
+  DANO_UNIDAD
+  DANO_TERCEROS
   OTRO
 }
 
@@ -1641,72 +1608,146 @@ enum EstadoIncidente {
 }
 
 enum ResponsableIncidente {
-  SIN_DEFINIR
-  EMPRESA
+  POR_DETERMINAR
   PILOTO
+  EMPRESA
   TERCERO
 }
 
-/// Incidente de la operación: multa de tránsito, accidente, robo, daño a la carga, avería en ruta o reclamo de un cliente.
-/// Lleva lo que cuesta (multa, daños, pagos a terceros), lo que se recupera (seguro, descuento al piloto) y su trámite.
+enum EstadoReclamo {
+  NO_APLICA
+  EN_TRAMITE
+  APROBADO
+  RECHAZADO
+  PAGADO
+}
+
+/// Incidente: accidente, multa, robo o daño. Lleva quién fue responsable, lo que costó, lo que se recuperó (seguro,
+/// tercero, descuento al piloto) y, si es multa, la autoridad, la boleta y hasta cuándo se paga.
 model Incidente {
-  id              Int                  @id @default(autoincrement())
-  numero          String               @unique // IN-000001
-  sucursalId      Int                  @map("sucursal_id")
-  tipo            TipoIncidente
-  fecha           DateTime
-  lugar           String?
-  descripcion     String
-  cabezalId       Int?                 @map("cabezal_id")
-  remolqueId      Int?                 @map("remolque_id")
-  pilotoId        Int?                 @map("piloto_id")
-  viajeId         Int?                 @map("viaje_id")
-  ordenTrabajoId  Int?                 @map("orden_trabajo_id") // reparación de los daños
-  responsable     ResponsableIncidente @default(SIN_DEFINIR)
+  id                  Int                  @id @default(autoincrement())
+  numero              String               @unique // IN-000001
+  sucursalId          Int                  @map("sucursal_id")
+  tipo                TipoIncidente
+  estado              EstadoIncidente      @default(ABIERTO)
+  gravedad            String               @default("LEVE") // LEVE | MODERADA | GRAVE
+  fecha               DateTime // cuándo ocurrió
+  lugar               String?
+  latitud             Decimal?             @db.Decimal(9, 6)
+  longitud            Decimal?             @db.Decimal(9, 6)
+  descripcion         String
+  cabezalId           Int?                 @map("cabezal_id")
+  remolqueId          Int?                 @map("remolque_id")
+  pilotoId            Int?                 @map("piloto_id")
+  viajeId             Int?                 @map("viaje_id")
+  casoId              Int?                 @unique @map("caso_id") // reporte desde la app que lo originó
+  ordenTrabajoId      Int?                 @map("orden_trabajo_id") // reparación en taller (su costo ya se cuenta en el taller)
+  responsable         ResponsableIncidente @default(POR_DETERMINAR)
   // Multa
-  autoridad       String? // PMT, PNC, Provial, SAT, municipalidad...
-  numeroBoleta    String?              @map("numero_boleta")
-  montoMulta      Decimal              @default(0) @map("monto_multa") @db.Decimal(14, 2)
-  fechaLimitePago DateTime?            @map("fecha_limite_pago") @db.Date
-  pagadoEn        DateTime?            @map("pagado_en") @db.Date
-  montoPagado     Decimal              @default(0) @map("monto_pagado") @db.Decimal(14, 2) // con recargos o descuento por pronto pago
-  // Daños
-  costoDanos      Decimal              @default(0) @map("costo_danos") @db.Decimal(14, 2) // reparar lo propio
-  costoTerceros   Decimal              @default(0) @map("costo_terceros") @db.Decimal(14, 2) // daños a terceros, carga, cliente
-  heridos         Boolean              @default(false)
-  // Seguro
-  aseguradora     String?
-  numeroReclamo   String?              @map("numero_reclamo")
-  estadoReclamo   String               @default("SIN_RECLAMO") @map("estado_reclamo") // SIN_RECLAMO | PRESENTADO | APROBADO | RECHAZADO | PAGADO
-  reclamoEn       DateTime?            @map("reclamo_en") @db.Date
-  deducible       Decimal              @default(0) @db.Decimal(14, 2)
-  montoRecuperado Decimal              @default(0) @map("monto_recuperado") @db.Decimal(14, 2)
-  // Descuento al piloto (por planilla, en cuotas)
-  descuentoPiloto Decimal              @default(0) @map("descuento_piloto") @db.Decimal(14, 2)
-  cuotasDescuento Int                  @default(1) @map("cuotas_descuento")
-  descontado      Decimal              @default(0) @db.Decimal(14, 2) // ya aplicado en planillas aprobadas
-  estado          EstadoIncidente      @default(ABIERTO)
-  resolucion      String?
-  cerradoEn       DateTime?            @map("cerrado_en")
-  motivoAnulacion String?              @map("motivo_anulacion")
-  creadoPorId     Int                  @map("creado_por_id")
-  creadoEn        DateTime             @default(now()) @map("creado_en")
-  actualizadoEn   DateTime             @updatedAt @map("actualizado_en")
+  autoridad           String? // PMT, PNC, SAT, municipalidad…
+  boleta              String?
+  montoMulta          Decimal?             @map("monto_multa") @db.Decimal(14, 2)
+  fechaLimitePago     DateTime?            @map("fecha_limite_pago") @db.Date
+  pagadaEn            DateTime?            @map("pagada_en") @db.Date
+  pagadaPor           String?              @map("pagada_por") // EMPRESA | PILOTO
+  costoViajeId        Int?                 @unique @map("costo_viaje_id") // la multa ya es un gasto del viaje (no se cuenta dos veces)
+  // Daños y recuperación
+  costoDanos          Decimal              @default(0) @map("costo_danos") @db.Decimal(14, 2) // fuera del taller: carga, terceros, grúa…
+  aseguradora         String?
+  numeroReclamo       String?              @map("numero_reclamo")
+  deducible           Decimal?             @db.Decimal(14, 2)
+  estadoReclamo       EstadoReclamo        @default(NO_APLICA) @map("estado_reclamo")
+  montoRecuperado     Decimal              @default(0) @map("monto_recuperado") @db.Decimal(14, 2) // lo pagado por el seguro o el tercero
+  descuentoPiloto     Decimal              @default(0) @map("descuento_piloto") @db.Decimal(14, 2)
+  descuentoAplicadoEn DateTime?            @map("descuento_aplicado_en") @db.Date // se completó (por planilla o a mano)
+  cuotasDescuento     Int                  @default(1) @map("cuotas_descuento") // en cuántas planillas se descuenta
+  descontado          Decimal              @default(0) @db.Decimal(14, 2) // ya aplicado en planillas aprobadas
+  costoNeto           Decimal              @default(0) @map("costo_neto") @db.Decimal(14, 2) // lo que le queda a la empresa (materializado)
+  resolucion          String?
+  motivoAnulacion     String?              @map("motivo_anulacion")
+  cerradoEn           DateTime?            @map("cerrado_en")
+  creadoPorId         Int                  @map("creado_por_id")
+  creadoEn            DateTime             @default(now()) @map("creado_en")
+  actualizadoEn       DateTime             @updatedAt @map("actualizado_en")
 
   sucursal     Sucursal             @relation(fields: [sucursalId], references: [id])
   cabezal      Cabezal?             @relation(fields: [cabezalId], references: [id])
   remolque     Remolque?            @relation(fields: [remolqueId], references: [id])
   piloto       Piloto?              @relation(fields: [pilotoId], references: [id])
   viaje        Viaje?               @relation(fields: [viajeId], references: [id])
+  caso         Caso?                @relation(fields: [casoId], references: [id])
   ordenTrabajo OrdenTrabajo?        @relation(fields: [ordenTrabajoId], references: [id])
+  costoViaje   CostoViaje?          @relation(fields: [costoViajeId], references: [id])
   creadoPor    Usuario              @relation(fields: [creadoPorId], references: [id])
-  descuentos   DescuentoIncidente[]
+  notas        IncidenteNota[]
+  evidencias   Evidencia[]
+  cuotas       DescuentoIncidente[]
 
   @@index([sucursalId, estado])
   @@index([fecha])
   @@index([pilotoId])
   @@index([cabezalId])
+  @@index([tipo, pagadaEn])
   @@map("incidentes")
+}
+
+/// Seguimiento de un incidente (trámite del seguro, pago de la multa, cambios de estado).
+model IncidenteNota {
+  id          Int      @id @default(autoincrement())
+  incidenteId Int      @map("incidente_id")
+  usuarioId   Int      @map("usuario_id")
+  texto       String
+  cambio      String?
+  creadoEn    DateTime @default(now()) @map("creado_en")
+
+  incidente Incidente @relation(fields: [incidenteId], references: [id], onDelete: Cascade)
+  usuario   Usuario   @relation(fields: [usuarioId], references: [id])
+
+  @@index([incidenteId])
+  @@map("incidentes_notas")
+}
+
+/// Reencauche de una llanta: se envía, regresa con su costo (nueva vida) o se rechaza el casco (se desecha).
+model ReencaucheLlanta {
+  id            Int       @id @default(autoincrement())
+  llantaId      Int       @map("llanta_id")
+  vida          Int // la vida que empieza si regresa: 1 = primer reencauche…
+  proveedorId   Int?      @map("proveedor_id")
+  fechaEnvio    DateTime  @map("fecha_envio") @db.Date
+  fechaRegreso  DateTime? @map("fecha_regreso") @db.Date
+  resultado     String    @default("ENVIADA") // ENVIADA | REGRESO | RECHAZADA
+  costo         Decimal?  @db.Decimal(14, 2)
+  profundidadMm Decimal?  @map("profundidad_mm") @db.Decimal(5, 2) // labrado con que regresa
+  documento     String?
+  notas         String?
+  creadoEn      DateTime  @default(now()) @map("creado_en")
+
+  llanta    Llanta   @relation(fields: [llantaId], references: [id])
+  proveedor Tercero? @relation(fields: [proveedorId], references: [id])
+
+  @@index([llantaId])
+  @@index([resultado])
+  @@map("reencauches_llanta")
+}
+
+/// Medición de profundidad (y presión) de una llanta montada, para saber cuándo retirarla o rotarla.
+model MedicionLlanta {
+  id            Int      @id @default(autoincrement())
+  llantaId      Int      @map("llanta_id")
+  montajeId     Int?     @map("montaje_id")
+  fecha         DateTime @db.Date
+  km            Decimal? @db.Decimal(12, 1)
+  profundidadMm Decimal  @map("profundidad_mm") @db.Decimal(5, 2)
+  presionPsi    Int?     @map("presion_psi")
+  usuarioId     Int      @map("usuario_id")
+  creadoEn      DateTime @default(now()) @map("creado_en")
+
+  llanta  Llanta         @relation(fields: [llantaId], references: [id])
+  montaje MontajeLlanta? @relation(fields: [montajeId], references: [id])
+  usuario Usuario        @relation(fields: [usuarioId], references: [id])
+
+  @@index([llantaId, fecha])
+  @@map("mediciones_llanta")
 }
 
 /// Cuota de un incidente descontada al piloto en una planilla. Se crea al generar la planilla
@@ -1728,7 +1769,7 @@ model DescuentoIncidente {
 // ─────────────────────────────── GERENCIA ───────────────────────────────────
 
 /// Presupuesto mensual de mantenimiento (taller + llantas) por sede: de toda la flota (cabezalId vacío) o de un cabezal.
-/// Se compara contra lo gastado en órdenes cerradas y llantas compradas; avisa al llegar al 90 %.
+/// Se compara contra lo gastado en órdenes cerradas, llantas compradas y reencauches; avisa al llegar al 90 %.
 model PresupuestoMantenimiento {
   id             Int      @id @default(autoincrement())
   sucursalId     Int      @map("sucursal_id")

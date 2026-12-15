@@ -5,7 +5,7 @@
 // con scripts/generar-configs.mjs).
 // ─────────────────────────────────────────────────────────────────────────────
 import {
-  Home, Route, Truck, Fuel, Wrench, CircleDot, Users, Building2, TrendingUp, UserCog, Settings, LogOut, LifeBuoy, AlertTriangle, Gauge,
+  Home, Route, Truck, Fuel, Wrench, CircleDot, Users, Building2, TrendingUp, UserCog, Settings, LogOut, LifeBuoy, ShieldAlert, Gauge,
 } from 'lucide-react'
 import indice from '../../../../data/transporte/_indice.json'
 
@@ -57,9 +57,9 @@ export const MENU_ITEMS = {
       ],
     },
     {
-      label: 'Incidentes y multas', name: 'mod-incidentes', icon: AlertTriangle, tag: 'incidentes.ver',
+      label: 'Incidentes y multas', name: 'mod-incidentes', icon: ShieldAlert, tag: 'incidentes.ver',
       submenu: [
-        pantalla('incidentes', 'Incidentes y multas', 'incidentes', 'incidentes.ver'),
+        pantalla('incidentes', 'Accidentes, multas y daños', 'incidentes', 'incidentes.ver'),
       ],
     },
     {
@@ -82,8 +82,8 @@ export const MENU_ITEMS = {
     {
       label: 'Llantas', name: 'mod-llantas', icon: CircleDot, tag: 'llantas.ver',
       submenu: [
-        pantalla('control-llantas', 'Control de llantas', 'control-llantas', 'llantas.ver'),
-        catalogo('llantas', 'Llantas (registro)', 'llantas.ver'),
+        pantalla('llantas-control', 'Mapa, vidas y costo por km', 'llantas-control', 'llantas.ver'),
+        catalogo('llantas', 'Registro de llantas', 'llantas.ver'),
       ],
     },
     {

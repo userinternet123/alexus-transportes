@@ -32,7 +32,7 @@ export function validarHoraEquipo(fecha: Date, ahora = new Date()) {
 }
 
 /** Liga las evidencias a su destino, validando que cada archivo exista, sea del usuario y no esté repetido. */
-export async function ligarEvidencias(tx: Tx, ctx: Ctx, lista: EvidenciaEntrada[], destino: { eventoViajeId?: number; casoId?: number; inspeccionId?: number }) {
+export async function ligarEvidencias(tx: Tx, ctx: Ctx, lista: EvidenciaEntrada[], destino: { eventoViajeId?: number; casoId?: number; inspeccionId?: number; incidenteId?: number }) {
   if (!lista.length) return 0;
   const ids = [...new Set(lista.map((e) => e.archivoId))];
   if (ids.length !== lista.length) throw reglaNegocio('EVIDENCIA_REPETIDA', 'La misma foto viene dos veces');

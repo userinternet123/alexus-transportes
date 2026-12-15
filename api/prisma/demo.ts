@@ -117,28 +117,20 @@ async function main() {
   }
   for (const r of remolques) await prisma.documentoVehiculo.create({ data: { remolqueId: r.id, tipo: 'TARJETA_CIRCULACION', numero: `TC-${r.codigo}`, emisor: 'SAT', vence: ymd(-200) } });
 
-  // Llantas: 10 montadas en C-01 con su labrado, 4 en un remolque sin medir, 4 en bodega, 1 reencauchada y 3 desechadas
+  // Llantas: 10 montadas en C-01 (posiciones) con su labrado medido, 4 en bodega, 1 en reencauche; 3 ya retiradas con km acumulados
   const medidas = ['11R22.5', '295/80R22.5'];
   const marcasLlanta = ['Michelin', 'Bridgestone', 'Goodyear'];
   const posiciones = ['E1-I', 'E1-D', 'E2-IE', 'E2-II', 'E2-DI', 'E2-DE', 'E3-IE', 'E3-II', 'E3-DI', 'E3-DE'];
-  // Labrado medido hace 10 días: una en el mínimo, una cerca y las demás bien (para ver las alertas)
-  const labrado = [11.5, 11, 9, 9.5, 3, 8.5, 10, 4.5, 9, 10.5];
-  // Montadas hace 6 meses a los 260,000 km (los viajes de la demo dejan el C-01 en unos 301,000 km)
   for (let i = 0; i < 10; i += 1) {
-    const l = await prisma.llanta.create({ data: { codigo: `DOT${2024}${1000 + i}`, marcaId: marcas[marcasLlanta[i % 3]], medida: medidas[i % 2], precio: D(3200 + (i % 3) * 400), fechaCompra: ymd(180), proveedorId: proveedor.id, estado: 'MONTADA', profundidadInicialMm: D(18) } });
-    const m = await prisma.montajeLlanta.create({ data: { llantaId: l.id, cabezalId: cabezales[0].id, posicion: posiciones[i], fechaMontaje: ymd(180), kmMontaje: D(260000) } });
-    await prisma.medicionLlanta.create({ data: { llantaId: l.id, montajeId: m.id, fecha: ymd(10), profundidadMm: D(labrado[i]), presionPsi: D(i === 4 ? 85 : 105), creadoPorId: admin.id } });
+    const l = await prisma.llanta.create({ data: { codigo: `DOT${2024}${1000 + i}`, marcaId: marcas[marcasLlanta[i % 3]], medida: medidas[i % 2], precio: D(3200 + (i % 3) * 400), fechaCompra: ymd(180), proveedorId: proveedor.id, estado: 'MONTADA', profundidadInicialMm: D(17) } });
+    const mo = await prisma.montajeLlanta.create({ data: { llantaId: l.id, cabezalId: cabezales[0].id, posicion: posiciones[i], fechaMontaje: ymd(180), kmMontaje: D(300000) } });
+    // Una (eje 2, derecha interior) cerca del mínimo para que se vea el aviso
+    await prisma.medicionLlanta.create({ data: { llantaId: l.id, montajeId: mo.id, fecha: ymd(15), km: D(302800), profundidadMm: D([11, 10.5, 9, 8.5, 4.5, 10, 12, 11.5, 9.5, 10][i]), presionPsi: 105, usuarioId: admin.id } });
   }
-  // Remolque R-01: 4 llantas del eje 1 montadas hace dos meses y aún sin medir
-  for (let i = 0; i < 4; i += 1) {
-    const l = await prisma.llanta.create({ data: { codigo: `DOT${2025}${4000 + i}`, marcaId: marcas[marcasLlanta[(i + 1) % 3]], medida: medidas[0], precio: D(3100), fechaCompra: ymd(70), proveedorId: proveedor.id, estado: 'MONTADA', profundidadInicialMm: D(16) } });
-    await prisma.montajeLlanta.create({ data: { llantaId: l.id, remolqueId: remolques[0].id, posicion: ['E1-IE', 'E1-II', 'E1-DI', 'E1-DE'][i], fechaMontaje: ymd(60), kmMontaje: D(0) } });
-  }
-  for (let i = 0; i < 4; i += 1) await prisma.llanta.create({ data: { codigo: `DOT${2026}${2000 + i}`, marcaId: marcas[marcasLlanta[i % 3]], medida: medidas[0], precio: D(3400), fechaCompra: ymd(20), proveedorId: proveedor.id, estado: 'EN_BODEGA', profundidadInicialMm: D(18) } });
+  for (let i = 0; i < 4; i += 1) await prisma.llanta.create({ data: { codigo: `DOT${2026}${2000 + i}`, marcaId: marcas[marcasLlanta[i % 3]], medida: medidas[0], precio: D(3400), fechaCompra: ymd(20), proveedorId: proveedor.id, estado: 'EN_BODEGA', profundidadInicialMm: D(17) } });
+  const casco = await prisma.llanta.create({ data: { codigo: 'DOT20233100', marcaId: marcas.Michelin, medida: medidas[0], precio: D(3300), fechaCompra: ymd(500), proveedorId: proveedor.id, estado: 'EN_REENCAUCHE', kmAcumulados: D(88000) } });
+  await prisma.reencaucheLlanta.create({ data: { llantaId: casco.id, vida: 1, proveedorId: proveedor.id, fechaEnvio: ymd(12), resultado: 'ENVIADA', profundidadMm: D(4), documento: 'ENV-0412' } });
   for (let i = 0; i < 3; i += 1) await prisma.llanta.create({ data: { codigo: `DOT${2023}${3000 + i}`, marcaId: marcas[marcasLlanta[i]], medida: medidas[0], precio: D(3000 + i * 300), fechaCompra: ymd(700), estado: 'DESECHADA', kmAcumulados: D(60000 + i * 18000), motivoBaja: 'Desgaste' } });
-  // Una reencauchada que volvió a bodega
-  const re = await prisma.llanta.create({ data: { codigo: 'DOT20235000', marcaId: marcas.Michelin, medida: medidas[0], precio: D(3600), fechaCompra: ymd(500), estado: 'EN_BODEGA', kmAcumulados: D(95000), reencauches: 1, costoReencauches: D(1400), profundidadInicialMm: D(15) } });
-  await prisma.reencaucheLlanta.create({ data: { llantaId: re.id, fecha: ymd(15), proveedorId: proveedor.id, costo: D(1400), documento: 'FAC-7781', kmAlEnviar: D(95000) } });
 
   // Repuestos
   const repuestos = await Promise.all([
@@ -264,15 +256,23 @@ async function main() {
   }
   await facturar(2, clientes[1].id, deCliente(clientes[1].id).slice(0, 1), ymd(6), 30);
 
-  // Incidentes y multas: una multa vencida, otra por vencer, una pagada; un accidente con reclamo al seguro y descuento
-  // al piloto en 3 cuotas; y un daño a la carga que asumió la empresa
-  const inc = async (n: number, data: Omit<Prisma.IncidenteUncheckedCreateInput, 'numero' | 'sucursalId' | 'creadoPorId'>) =>
-    prisma.incidente.create({ data: { numero: `IN-${String(n).padStart(6, '0')}`, sucursalId: sucursal.id, creadoPorId: admin.id, ...data } });
-  await inc(1, { tipo: 'MULTA', fecha: dia(25), lugar: 'Km 45 CA-9, Escuintla', descripcion: 'Exceso de velocidad (radar PMT)', cabezalId: cabezales[1].id, pilotoId: pilotos[1].id, autoridad: 'PMT Escuintla', numeroBoleta: 'B-559812', montoMulta: D(500), fechaLimitePago: ymd(3), responsable: 'PILOTO' });
-  await inc(2, { tipo: 'MULTA', fecha: dia(6), lugar: 'Km 18 CA-1 Occidente', descripcion: 'Circular en carril izquierdo con carga pesada', cabezalId: cabezales[2].id, pilotoId: pilotos[2].id, autoridad: 'Provial', numeroBoleta: 'PV-22134', montoMulta: D(750), fechaLimitePago: ymd(-4) });
-  await inc(3, { tipo: 'MULTA', fecha: dia(40), lugar: 'Zona 12, Ciudad de Guatemala', descripcion: 'Estacionar en zona prohibida', cabezalId: cabezales[0].id, pilotoId: pilotos[0].id, autoridad: 'PMT Guatemala', numeroBoleta: 'G-88120', montoMulta: D(300), fechaLimitePago: ymd(10), pagadoEn: ymd(12), montoPagado: D(225), responsable: 'EMPRESA', estado: 'CERRADO', cerradoEn: dia(12), resolucion: 'Pagada con 25 % de descuento por pronto pago' });
-  await inc(4, { tipo: 'ACCIDENTE', fecha: dia(42), lugar: 'Cuesta de Villalobos', descripcion: 'Alcance a vehículo liviano en tráfico lento; daños en defensa y radiador', cabezalId: cabezales[3].id, pilotoId: pilotos[3].id, costoDanos: D(12000), costoTerceros: D(4500), responsable: 'PILOTO', aseguradora: 'Seguros G&T', numeroReclamo: 'SIN-2026-4471', estadoReclamo: 'PRESENTADO', reclamoEn: ymd(40), deducible: D(5000), descuentoPiloto: D(1500), cuotasDescuento: 3, estado: 'EN_TRAMITE' });
-  await inc(5, { tipo: 'DANO_CARGA', fecha: dia(15), lugar: 'Bodega DICESA, zona 18', descripcion: '12 cajas golpeadas por mala estiba', cabezalId: cabezales[4].id, pilotoId: pilotos[4].id, costoTerceros: D(2500), responsable: 'EMPRESA' });
+  // Incidentes: una multa por pagar (vence pronto) y un accidente con reclamo al seguro en trámite
+  await prisma.incidente.create({ data: {
+    numero: 'IN-000001', sucursalId: sucursal.id, tipo: 'MULTA', fecha: dia(6), lugar: 'CA-9, km 45 (Palín)', descripcion: 'Exceso de velocidad', cabezalId: cabezales[1].id, pilotoId: pilotos[1].id,
+    responsable: 'PILOTO', autoridad: 'PMT', boleta: 'B-77812', montoMulta: D(500), fechaLimitePago: ymd(-3), costoNeto: D(500), creadoPorId: admin.id,
+    notas: { create: { usuarioId: admin.id, texto: 'Registrado', cambio: 'ABIERTO' } },
+  } });
+  await prisma.incidente.create({ data: {
+    numero: 'IN-000002', sucursalId: sucursal.id, tipo: 'ACCIDENTE', gravedad: 'MODERADA', estado: 'EN_TRAMITE', fecha: dia(12), lugar: 'Villa Nueva, CA-9 sur km 17', descripcion: 'Alcance trasero de un tercero en el tráfico',
+    cabezalId: cabezales[2].id, pilotoId: pilotos[2].id, responsable: 'TERCERO', costoDanos: D(4500), aseguradora: 'Seguros El Roble', numeroReclamo: 'ER-2026-118', deducible: D(2500), estadoReclamo: 'EN_TRAMITE', costoNeto: D(4500), creadoPorId: admin.id,
+    notas: { create: [{ usuarioId: admin.id, texto: 'Registrado', cambio: 'ABIERTO' }, { usuarioId: admin.id, texto: 'Se presentó el reclamo con fotos y la denuncia', cambio: 'ABIERTO → EN_TRAMITE' }] },
+  } });
+  // Accidente con culpa del piloto: descuento de Q1,500 en 3 cuotas por planilla (con el tope de incidentes.max_cuota_piloto)
+  await prisma.incidente.create({ data: {
+    numero: 'IN-000003', sucursalId: sucursal.id, tipo: 'DANO_UNIDAD', gravedad: 'LEVE', fecha: dia(20), lugar: 'Patio de la sede', descripcion: 'Golpe al retroceder contra un poste; espejo y guardafango',
+    cabezalId: cabezales[3].id, pilotoId: pilotos[3].id, responsable: 'PILOTO', costoDanos: D(3000), descuentoPiloto: D(1500), cuotasDescuento: 3, costoNeto: D(1500), creadoPorId: admin.id,
+    notas: { create: { usuarioId: admin.id, texto: 'Registrado', cambio: 'ABIERTO' } },
+  } });
 
   // Horas extra de los pilotos en las dos últimas semanas (días largos de ruta)
   for (const [i, p] of pilotos.entries()) {
@@ -300,7 +300,7 @@ async function main() {
     { sucursalId: sucursal.id, anio: anioP, mes: mesP, cabezalId: cabezales[0].id, monto: D(2500), notas: 'Solo el servicio de aceite', actualizadoPor: admin.id },
   ] });
 
-  console.log(`✔ Datos de prueba: ${cabezales.length} cabezales, ${pilotos.length} pilotos, ${remolques.length} remolques, ${clientes.length} clientes, ${rutas.length} rutas, ${numero - 1} viajes, 9 órdenes de taller, 2 cuentas por cobrar, 5 incidentes, 2 presupuestos de mantenimiento, 2 inspecciones y 2 casos${claveDemo ? ' · usuarios piloto1 a piloto5 para la app' : ' (sin usuarios de la app: defina DEMO_CLAVE_PILOTOS)'}.`);
+  console.log(`✔ Datos de prueba: ${cabezales.length} cabezales, ${pilotos.length} pilotos, ${remolques.length} remolques, ${clientes.length} clientes, ${rutas.length} rutas, ${numero - 1} viajes, 4 órdenes de taller, 2 cuentas por cobrar, 3 incidentes, 2 presupuestos de mantenimiento, 2 inspecciones y 2 casos${claveDemo ? ' · usuarios piloto1 a piloto5 para la app' : ' (sin usuarios de la app: defina DEMO_CLAVE_PILOTOS)'}.`);
 }
 
 main()

@@ -92,9 +92,9 @@ export class NotificacionesController {
     if (puede('cobros.ver') && ctx.sucursalId) lista.push(...(await this.cobros.avisos(ctx.sucursalId)));
     // Taller: mantenimiento vencido o próximo y órdenes olvidadas
     if (puede('mantenimiento.ver') && ctx.sucursalId) lista.push(...(await this.taller.avisos(ctx)));
-    // Incidentes: multas por vencer o vencidas, reclamos al seguro sin respuesta
-    if (puede('incidentes.ver') && ctx.sucursalId) lista.push(...(await this.incidentes.avisos(ctx)));
-    // Llantas: labrado en el mínimo o cerca, km excedidos y sin medir
+    // Incidentes: multas por pagar, reclamos quietos, descuentos a pilotos y graves abiertos
+    if (puede('incidentes.ver') && ctx.sucursalId) lista.push(...(await this.incidentes.avisos(ctx.sucursalId)));
+    // Llantas: labrado en el mínimo o cerca, reencauches que no regresan
     if (puede('llantas.ver')) lista.push(...(await this.llantas.avisos()));
     // Presupuesto de mantenimiento del mes al 90 % o pasado
     if (puede('mantenimiento.ver') && ctx.sucursalId) lista.push(...(await this.gerencia.avisos(ctx)));

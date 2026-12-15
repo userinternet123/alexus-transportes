@@ -3,7 +3,7 @@ import { TipoAusencia } from '@prisma/client';
 import { AuditService } from '../../common/audit/audit.service';
 import type { Ctx } from '../../common/auth/tipos';
 import { conflicto, noEncontrado, reglaNegocio } from '../../common/errors';
-import { parseFecha } from '../../common/fecha';
+import { fechaContable, parseFecha } from '../../common/fecha';
 import { D, Decimal, r2, suma } from '../../common/money';
 import { ParametrosService } from '../../common/parametros/parametros.service';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -163,11 +163,11 @@ export class RrhhService {
         let descIncidentes = D(0);
         if (e.piloto) {
           const pendientes = await tx.incidente.findMany({
-            where: { pilotoId: e.piloto.id, estado: { not: 'ANULADO' }, responsable: 'PILOTO', descuentoPiloto: { gt: 0 } },
-            select: { id: true, descuentoPiloto: true, cuotasDescuento: true, descontado: true, descuentos: { where: { planilla: { estado: 'BORRADOR' }, planillaId: { not: planilla.id } }, select: { monto: true } } },
+            where: { pilotoId: e.piloto.id, estado: { not: 'ANULADO' }, responsable: 'PILOTO', descuentoPiloto: { gt: 0 }, descuentoAplicadoEn: null },
+            select: { id: true, descuentoPiloto: true, cuotasDescuento: true, descontado: true, cuotas: { where: { planilla: { estado: 'BORRADOR' }, planillaId: { not: planilla.id } }, select: { monto: true } } },
           });
           const tope = D(e.salarioBase).times(fraccion).times(topeCuota).div(100);
-          for (const c of repartirDescuentos(pendientes.map((p) => ({ incidenteId: p.id, descuento: p.descuentoPiloto, cuotas: p.cuotasDescuento, descontado: p.descontado, reservado: suma(p.descuentos.map((x) => x.monto)) })), tope)) {
+          for (const c of repartirDescuentos(pendientes.map((p) => ({ incidenteId: p.id, descuento: p.descuentoPiloto, cuotas: p.cuotasDescuento, descontado: p.descontado, reservado: suma(p.cuotas.map((x) => x.monto)) })), tope)) {
             cuotas.push({ planillaId: planilla.id, incidenteId: c.incidenteId, empleadoId: e.id, monto: c.monto });
             descIncidentes = descIncidentes.plus(c.monto);
           }
@@ -258,7 +258,12 @@ export class RrhhService {
     const data = await this.prisma.enTransaccion(async (tx) => {
       const act = await tx.planilla.update({ where: { id }, data: { estado: 'APROBADA', aprobadaPor: ctx.usuario.sub } });
       // Las cuotas por incidentes de esta planilla cuentan como descontadas al piloto
-      for (const c of await tx.descuentoIncidente.findMany({ where: { planillaId: id } })) await tx.incidente.update({ where: { id: c.incidenteId }, data: { descontado: { increment: c.monto } } });
+      // Cuando se completa el descuento queda marcado como aplicado (igual que al marcarlo a mano)
+      for (const c of await tx.descuentoIncidente.findMany({ where: { planillaId: id } })) {
+        const inc = await tx.incidente.update({ where: { id: c.incidenteId }, data: { descontado: { increment: c.monto } }, select: { descontado: true, descuentoPiloto: true } });
+        if (D(inc.descontado).gte(D(inc.descuentoPiloto))) await tx.incidente.update({ where: { id: c.incidenteId }, data: { descuentoAplicadoEn: fechaContable() } });
+        await tx.incidenteNota.create({ data: { incidenteId: c.incidenteId, usuarioId: ctx.usuario.sub, texto: `Cuota descontada en la planilla ${p.periodo}: Q${D(c.monto).toFixed(2)}` } });
+      }
       await this.audit.registrar(ctx, { accion: 'APROBAR_PLANILLA', entidad: 'Planilla', entidadId: id }, tx);
       return act;
     });

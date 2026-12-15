@@ -14,7 +14,7 @@ import { D, Decimal, r2, suma, ZERO } from '../../common/money';
 import { ParametrosService } from '../../common/parametros/parametros.service';
 import { validar } from '../../common/pipes/zod';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { costoIncidente } from '../incidentes/incidentes.logica';
+import { costos as costosIncidente } from '../incidentes/incidentes.logica';
 import {
   estadoPresupuesto, mesDe, NOMBRE_PARTIDA, PARTIDAS, Partida, periodoZ, presupuestoZ, prorrateoDocumento, repartir, scorePiloto, sugerido, tco,
 } from './gerencia.logica';
@@ -72,10 +72,10 @@ export class GerenciaService {
       }),
       this.prisma.cargaCombustible.findMany({ where: { sucursalId, anulada: false, fecha: rango }, select: { cabezalId: true, total: true } }),
       this.prisma.ordenTrabajo.findMany({ where: { sucursalId, estado: 'CERRADA', fechaCierre: rango, cabezalId: { not: null } }, select: { cabezalId: true, total: true } }),
-      this.prisma.incidente.findMany({ where: { sucursalId, estado: { not: 'ANULADO' }, fecha: rango, cabezalId: { not: null } }, select: { cabezalId: true, montoMulta: true, montoPagado: true, pagadoEn: true, costoDanos: true, costoTerceros: true, montoRecuperado: true, descuentoPiloto: true } }),
+      this.prisma.incidente.findMany({ where: { sucursalId, estado: { not: 'ANULADO' }, fecha: rango, cabezalId: { not: null } }, select: { cabezalId: true, montoMulta: true, pagadaPor: true, costoDanos: true, montoRecuperado: true, descuentoPiloto: true, costoViajeId: true, ordenTrabajo: { select: { estado: true, total: true } } } }),
       this.prisma.gasto.findMany({ where: { sucursalId, estado: 'REGISTRADO', fecha: rango }, select: { monto: true, viaje: { select: { cabezalId: true } } } }),
       this.prisma.documentoVehiculo.findMany({ where: { activo: true, cabezal: { sucursalId }, costo: { not: null }, vence: { gte: desde } }, select: { cabezalId: true, costo: true, emitido: true, vence: true } }),
-      this.prisma.montajeLlanta.findMany({ where: { cabezal: { sucursalId }, OR: [{ fechaRetiro: null }, { fechaRetiro: { gte: desde } }], fechaMontaje: { lte: hasta } }, select: { cabezalId: true, llanta: { select: { precio: true, costoReencauches: true, kmEsperados: true } } } }),
+      this.prisma.montajeLlanta.findMany({ where: { cabezal: { sucursalId }, OR: [{ fechaRetiro: null }, { fechaRetiro: { gte: desde } }], fechaMontaje: { lte: hasta } }, select: { cabezalId: true, vida: true, llanta: { select: { precio: true, reencauchesHechos: { where: { resultado: 'REGRESO' }, select: { vida: true, costo: true } } } } } }),
       this.parametros.booleano('costos.incluir_depreciacion'),
       this.parametros.numero('llantas.km_esperados'),
     ]);
@@ -109,15 +109,18 @@ export class GerenciaService {
     }
     for (const c of cargas) sumar(p.combustible, c.cabezalId, c.total);
     for (const o of ordenes) sumar(p.taller, o.cabezalId!, o.total);
-    for (const i of incidentes) sumar(p.incidentes, i.cabezalId!, costoIncidente(i).neto);
+    // Sin el taller (ya está en «Taller») ni la multa que ya es gasto de un viaje; lo recuperado de una reparación rebaja el costo
+    for (const i of incidentes) sumar(p.incidentes, i.cabezalId!, costosIncidente({ ...i, costoTaller: i.ordenTrabajo && i.ordenTrabajo.estado !== 'ANULADA' ? i.ordenTrabajo.total : 0 }).ajusteCostoKm);
     for (const d of documentos) if (d.cabezalId) sumar(p.documentos, d.cabezalId, prorrateoDocumento(d, desde, hasta));
 
-    // Llantas: km recorridos × costo por km esperado de las llantas montadas (precio y reencauches ÷ km esperados por vida)
+    // Llantas: km recorridos × costo por km esperado de las llantas montadas (lo que costó la vida en curso, nueva o
+    // reencauche, ÷ los km que se espera que dé: llantas.km_esperados)
     const costoKmLlantas = new Map<number, Decimal>();
+    const kmEsp = Math.max(1, kmLlantaDefecto);
     for (const m of montajes) {
       if (!m.cabezalId) continue;
-      const kmEsp = Math.max(1, m.llanta.kmEsperados ?? kmLlantaDefecto);
-      sumar(costoKmLlantas, m.cabezalId, D(m.llanta.precio).div(kmEsp));
+      const costoVida = m.vida === 0 ? m.llanta.precio : (m.llanta.reencauchesHechos.find((r) => r.vida === m.vida)?.costo ?? ZERO);
+      sumar(costoKmLlantas, m.cabezalId, D(costoVida).div(kmEsp));
     }
     for (const [id, ck] of costoKmLlantas) sumar(p.llantas, id, ck.times(km.get(id) ?? ZERO));
 
@@ -202,7 +205,7 @@ export class GerenciaService {
       this.prisma.piloto.findMany({ where: { OR: [{ activo: true, empleado: { sucursalId } }, { viajes: { some: { sucursalId, fechaSalida: rango } } }] }, select: { id: true, licenciaVence: true, empleado: { select: { nombres: true, apellidos: true } } } }),
       this.prisma.viaje.findMany({ where: { sucursalId, estado: { in: [...HECHOS] }, fechaSalida: rango }, select: { pilotoId: true, kmSalida: true, kmLlegada: true, fechaLlegada: true, fechaCompromiso: true, montoCobrado: true, ganancia: true } }),
       this.prisma.cargaCombustible.findMany({ where: { sucursalId, anulada: false, fecha: rango, pilotoId: { not: null }, rendimiento: { not: null } }, select: { pilotoId: true, rendimiento: true, kmRecorridos: true, galonesTramo: true, cabezal: { select: { rendimientoEsperado: true } } } }),
-      this.prisma.incidente.findMany({ where: { sucursalId, estado: { not: 'ANULADO' }, fecha: rango, pilotoId: { not: null }, responsable: { in: ['PILOTO', 'SIN_DEFINIR'] } }, select: { pilotoId: true, tipo: true } }),
+      this.prisma.incidente.findMany({ where: { sucursalId, estado: { not: 'ANULADO' }, fecha: rango, pilotoId: { not: null }, responsable: { in: ['PILOTO', 'POR_DETERMINAR'] } }, select: { pilotoId: true, tipo: true } }),
       this.prisma.inspeccion.groupBy({ by: ['pilotoId'], where: { sucursalId, fecha: rango, pilotoId: { not: null } }, _count: { _all: true } }),
     ]);
     const hoy = new Date();
@@ -243,7 +246,7 @@ export class GerenciaService {
       this.prisma.ordenTrabajo.findMany({ where: { sucursalId, estado: 'CERRADA', fechaCierre: rango }, select: { cabezalId: true, total: true, fechaCierre: true } }),
       // Las llantas no tienen sede: se cuentan las que se compraron y se montaron en un cabezal de la sede (o siguen en bodega sin montar)
       this.prisma.llanta.findMany({ where: { fechaCompra: rango, OR: [{ montajes: { some: { cabezal: { sucursalId } } } }, { montajes: { none: {} } }] }, select: { precio: true, fechaCompra: true, montajes: { orderBy: { fechaMontaje: 'asc' }, take: 1, select: { cabezalId: true } } } }),
-      this.prisma.reencaucheLlanta.findMany({ where: { fecha: rango }, select: { costo: true, fecha: true } }),
+      this.prisma.reencaucheLlanta.findMany({ where: { resultado: 'REGRESO', fechaRegreso: rango, costo: { not: null } }, select: { costo: true, fechaRegreso: true } }),
     ]);
     const g = new Map<string, { taller: Decimal; llantas: Decimal }>();
     const add = (mes: string, cab: number, campo: 'taller' | 'llantas', v: Decimal.Value) => {
@@ -254,7 +257,7 @@ export class GerenciaService {
     };
     for (const o of ordenes) add(mesDe(o.fechaCierre!), o.cabezalId ?? 0, 'taller', o.total);
     for (const l of llantas) add(ymd(l.fechaCompra!).slice(0, 7), l.montajes[0]?.cabezalId ?? 0, 'llantas', l.precio);
-    for (const r of reencauches) add(ymd(r.fecha).slice(0, 7), 0, 'llantas', r.costo);
+    for (const r of reencauches) add(ymd(r.fechaRegreso!).slice(0, 7), 0, 'llantas', r.costo ?? 0);
     return g;
   }
 
@@ -328,7 +331,7 @@ export class GerenciaService {
       this.prisma.cabezal.count({ where: { sucursalId, activo: true, estado: 'EN_TALLER' } }),
       this.prisma.cabezal.count({ where: { sucursalId, activo: true } }),
       this.prisma.cuentaCobrar.findMany({ where: { sucursalId, estado: { in: ['PENDIENTE', 'PARCIAL'] } }, select: { saldo: true, fechaVencimiento: true } }),
-      this.prisma.incidente.aggregate({ where: { sucursalId, estado: { in: ['ABIERTO', 'EN_TRAMITE'] }, tipo: 'MULTA', pagadoEn: null }, _sum: { montoMulta: true }, _count: { _all: true } }),
+      this.prisma.incidente.aggregate({ where: { sucursalId, estado: { in: ['ABIERTO', 'EN_TRAMITE'] }, montoMulta: { gt: 0 }, pagadaEn: null }, _sum: { montoMulta: true }, _count: { _all: true } }),
     ]);
     const comp = viajes.filter((v) => v.fechaCompromiso && v.fechaLlegada);
     const aTiempo = comp.filter((v) => v.fechaLlegada! <= v.fechaCompromiso!).length;

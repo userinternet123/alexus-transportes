@@ -1,280 +1,317 @@
 /**
- * INCIDENTES Y MULTAS por sede: multas de tránsito, accidentes, robos, daños a la carga, averías en ruta y reclamos.
- * Cada uno lleva su costo (multa, daños, terceros), lo que se recupera (seguro, descuento al piloto en planilla),
- * la orden de taller que repara los daños y su trámite hasta cerrarlo. Avisa de multas por vencer y reclamos sin respuesta.
+ * INCIDENTES Y MULTAS: accidentes, multas, robos y daños, con responsable, costo, seguro y descuento al piloto.
+ * Se pueden abrir desde un caso (lo que reportó el piloto en la app, con sus fotos). Una multa de un viaje puede
+ * cargarse como gasto de ese viaje o ligarse al gasto que ya existe, para no contarla dos veces.
  * Lógica de cálculo en incidentes.logica.ts.
  */
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { AuditService } from '../../common/audit/audit.service';
-import { Ctx, tienePermiso } from '../../common/auth/tipos';
-import { noEncontrado, prohibido, reglaNegocio } from '../../common/errors';
-import { D, r2, suma } from '../../common/money';
+import { Ctx } from '../../common/auth/tipos';
+import { conflicto, noEncontrado, reglaNegocio } from '../../common/errors';
+import { evidenciaSalida, ligarEvidencias } from '../../common/evidencias';
+import { hoyGuatemala } from '../../common/fecha';
+import { D, Decimal, r2, suma } from '../../common/money';
 import { ParametrosService } from '../../common/parametros/parametros.service';
 import { validar } from '../../common/pipes/zod';
-import { PrismaService, Tx } from '../../common/prisma/prisma.service';
 import { TallerService } from '../taller/taller.service';
-import { siguienteNumero } from '../viajes/viajes.logica';
-import { agrupar, costoIncidente, crearIncidenteZ, editarIncidenteZ, estadoIncidenteZ, estadoMulta, filtroIncidentesZ, gestionarIncidenteZ } from './incidentes.logica';
+import { PrismaService, Tx } from '../../common/prisma/prisma.service';
+import { admiteCostos, siguienteNumero } from '../viajes/viajes.logica';
+import {
+  bloqueoCierre, costos, crearIncidenteZ, type Montos, editarIncidenteZ, errorIncidente, estadoIncidenteZ, estadoMulta, filtroIncidentesZ, indicadores, NOMBRE_TIPO, notaIncidenteZ, TRANSICIONES,
+} from './incidentes.logica';
+import { z } from 'zod';
 
-const LOCK_NUMERO_IN = 710_003;
-const ABIERTOS = ['ABIERTO', 'EN_TRAMITE'] as const;
+const LOCK_NUMERO_INCIDENTE = 710_020;
 const DIA = 86_400_000;
-const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
-const Q = (n: Prisma.Decimal.Value) => `Q${D(n).toNumber().toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const PILOTO = { select: { id: true, empleado: { select: { id: true, nombres: true, apellidos: true } } } } as const;
-const nombre = (p: { empleado: { nombres: string; apellidos: string } } | null) => (p ? `${p.empleado.nombres} ${p.empleado.apellidos}` : null);
-export const TIPO_TEXTO: Record<string, string> = { MULTA: 'Multa', ACCIDENTE: 'Accidente', ROBO: 'Robo', DANO_CARGA: 'Daño a la carga', AVERIA_EN_RUTA: 'Avería en ruta', RECLAMO_CLIENTE: 'Reclamo del cliente', OTRO: 'Otro' };
+const ABIERTOS = ['ABIERTO', 'EN_TRAMITE'] as const;
+const PILOTO = { select: { id: true, empleado: { select: { nombres: true, apellidos: true } } } } as const;
+const nombrePiloto = (p: { empleado: { nombres: string; apellidos: string | null } } | null) => (p ? [p.empleado.nombres, p.empleado.apellidos].filter(Boolean).join(' ') : null);
+const hoy = () => new Date(`${hoyGuatemala()}T00:00:00.000Z`);
+const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+const filtroIndicadoresZ = z.object({ dias: z.coerce.number().int().min(7).max(730).default(180) });
+
+type ConRelaciones = Awaited<ReturnType<IncidentesService['cargarCompleto']>>;
 
 @Injectable()
 export class IncidentesService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly audit: AuditService,
-    private readonly parametros: ParametrosService,
-    private readonly taller: TallerService,
-  ) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly parametros: ParametrosService, private readonly taller: TallerService) {}
 
   private sucursal(ctx: Ctx) {
     if (!ctx.sucursalId) throw reglaNegocio('SUCURSAL_REQUERIDA', 'Elija la sede de trabajo');
     return ctx.sucursalId;
   }
 
-  private async cargar(ctx: Ctx, id: number, db: Tx | PrismaService = this.prisma) {
-    const i = await db.incidente.findFirst({ where: { id, sucursalId: this.sucursal(ctx) } });
-    if (!i) throw noEncontrado('Incidente', id);
-    return i;
+  private cargarCompleto(db: Tx | PrismaService, where: { id: number; sucursalId: number }) {
+    return db.incidente.findFirst({
+      where,
+      include: {
+        cabezal: { select: { id: true, codigo: true, placa: true } }, remolque: { select: { id: true, codigo: true } }, piloto: PILOTO,
+        viaje: { select: { id: true, numero: true, estado: true, origen: true, destino: true } }, caso: { select: { id: true, numero: true, estado: true, evidencias: { include: { archivo: { select: { mime: true, nombre: true } } }, orderBy: { creadoEn: 'asc' } } } },
+        ordenTrabajo: { select: { id: true, numero: true, estado: true, total: true } }, costoViaje: { select: { id: true, monto: true } }, creadoPor: { select: { nombre: true } },
+        notas: { include: { usuario: { select: { nombre: true } } }, orderBy: { creadoEn: 'asc' } },
+        evidencias: { include: { archivo: { select: { mime: true, nombre: true } } }, orderBy: { creadoEn: 'asc' } },
+      },
+    });
   }
 
-  private abiertoOError(i: { estado: string; numero: string }) {
-    if (i.estado === 'CERRADO' || i.estado === 'ANULADO') throw reglaNegocio('INCIDENTE_CERRADO', `El incidente ${i.numero} está ${i.estado.toLowerCase()}: ya no se cambia`);
-  }
-
-  /** Cabezal, remolque y piloto existen; si viene el viaje, lo que falte se toma de él. */
-  private async referencias(tx: Tx, d: { cabezalId?: number | null; remolqueId?: number | null; pilotoId?: number | null; viajeId?: number | null }, sucursalId: number) {
-    const r = { cabezalId: d.cabezalId ?? null, remolqueId: d.remolqueId ?? null, pilotoId: d.pilotoId ?? null, viajeId: d.viajeId ?? null };
-    if (r.viajeId) {
-      const v = await tx.viaje.findFirst({ where: { id: r.viajeId, sucursalId }, select: { cabezalId: true, remolqueId: true, pilotoId: true } });
-      if (!v) throw reglaNegocio('VIAJE_INVALIDO', 'El viaje no existe en esta sede');
-      r.cabezalId ??= v.cabezalId;
-      r.remolqueId ??= v.remolqueId;
-      r.pilotoId ??= v.pilotoId;
-    }
-    if (r.cabezalId && !(await tx.cabezal.count({ where: { id: r.cabezalId } }))) throw reglaNegocio('CABEZAL_INVALIDO', 'Elija un cabezal registrado');
-    if (r.remolqueId && !(await tx.remolque.count({ where: { id: r.remolqueId } }))) throw reglaNegocio('REMOLQUE_INVALIDO', 'Elija un remolque registrado');
-    if (r.pilotoId && !(await tx.piloto.count({ where: { id: r.pilotoId } }))) throw reglaNegocio('PILOTO_INVALIDO', 'Elija un piloto registrado');
-    return r;
+  private salida(i: NonNullable<ConRelaciones>, avisarDias: number, h: Date) {
+    const c = costos({ ...i, costoTaller: i.ordenTrabajo && i.ordenTrabajo.estado !== 'ANULADA' ? i.ordenTrabajo.total : 0 });
+    return {
+      id: i.id, numero: i.numero, tipo: i.tipo, tipoNombre: NOMBRE_TIPO[i.tipo], estado: i.estado, gravedad: i.gravedad, fecha: i.fecha, lugar: i.lugar, latitud: i.latitud, longitud: i.longitud,
+      descripcion: i.descripcion, responsable: i.responsable,
+      cabezal: i.cabezal, remolque: i.remolque, piloto: i.piloto ? { id: i.piloto.id, nombre: nombrePiloto(i.piloto) } : null, viaje: i.viaje, caso: i.caso ? { id: i.caso.id, numero: i.caso.numero, estado: i.caso.estado } : null,
+      ordenTrabajo: i.ordenTrabajo, costoViaje: i.costoViaje,
+      multa: { autoridad: i.autoridad, boleta: i.boleta, monto: i.montoMulta, fechaLimitePago: ymd(i.fechaLimitePago), pagadaEn: ymd(i.pagadaEn), pagadaPor: i.pagadaPor, ...estadoMulta(i, h, avisarDias) },
+      seguro: { aseguradora: i.aseguradora, numeroReclamo: i.numeroReclamo, deducible: i.deducible, estado: i.estadoReclamo, recuperado: i.montoRecuperado },
+      costoDanos: i.costoDanos, descuentoPiloto: i.descuentoPiloto, cuotasDescuento: i.cuotasDescuento, descontado: i.descontado, descuentoAplicadoEn: ymd(i.descuentoAplicadoEn), costos: c,
+      resolucion: i.resolucion, motivoAnulacion: i.motivoAnulacion, cerradoEn: i.cerradoEn, creadoPor: i.creadoPor.nombre, creadoEn: i.creadoEn,
+      evidencias: [...i.evidencias, ...(i.caso?.evidencias ?? [])].map(evidenciaSalida),
+      notas: i.notas.map((n) => ({ id: n.id, texto: n.texto, cambio: n.cambio, usuario: n.usuario.nombre, fecha: n.creadoEn })),
+    };
   }
 
   // ─────────────────────────────── Consultas ───────────────────────────────
 
   async listar(ctx: Ctx, q: unknown) {
     const f = validar(filtroIncidentesZ, q);
-    const where: Prisma.IncidenteWhereInput = { sucursalId: this.sucursal(ctx), ...(f.tipo ? { tipo: f.tipo } : {}), ...(f.pilotoId ? { pilotoId: f.pilotoId } : {}), ...(f.cabezalId ? { cabezalId: f.cabezalId } : {}) };
-    if (f.estado === 'ABIERTOS') where.estado = { in: [...ABIERTOS] };
-    else if (f.estado !== 'TODOS') where.estado = f.estado;
-    if (f.desde || f.hasta) where.fecha = { ...(f.desde ? { gte: new Date(f.desde.getTime() - 12 * 3_600_000) } : {}), ...(f.hasta ? { lte: new Date(f.hasta.getTime() + 12 * 3_600_000) } : {}) };
-    if (f.q) where.OR = [{ numero: { contains: f.q, mode: 'insensitive' } }, { descripcion: { contains: f.q, mode: 'insensitive' } }, { numeroBoleta: { contains: f.q, mode: 'insensitive' } }, { cabezal: { codigo: { contains: f.q, mode: 'insensitive' } } }];
-    const [filas, avisar] = await Promise.all([
-      this.prisma.incidente.findMany({
-        where, take: f.limit, orderBy: [{ fecha: 'desc' }],
-        include: { cabezal: { select: { codigo: true, placa: true } }, remolque: { select: { codigo: true } }, piloto: PILOTO, viaje: { select: { numero: true } }, ordenTrabajo: { select: { numero: true, estado: true } } },
-      }),
-      this.parametros.numero('incidentes.avisar_multa_dias'),
-    ]);
-    const hoy = new Date();
+    const sucursalId = this.sucursal(ctx);
+    const h = hoy();
+    const avisar = await this.parametros.numero('incidentes.avisar_multa_dias');
+    const where: Record<string, unknown> = { sucursalId, ...(f.tipo ? { tipo: f.tipo } : {}), ...(f.pilotoId ? { pilotoId: f.pilotoId } : {}), ...(f.cabezalId ? { cabezalId: f.cabezalId } : {}) };
+    if (f.vista === 'ABIERTOS') where.estado = { in: ABIERTOS };
+    if (f.vista === 'MULTAS_PENDIENTES') Object.assign(where, { estado: { not: 'ANULADO' }, montoMulta: { gt: 0 }, pagadaEn: null });
+    if (f.vista === 'RECLAMOS') Object.assign(where, { estado: { not: 'ANULADO' }, estadoReclamo: { in: ['EN_TRAMITE', 'APROBADO'] } });
+    if (f.vista === 'DESCUENTOS') Object.assign(where, { estado: { not: 'ANULADO' }, descuentoPiloto: { gt: 0 }, descuentoAplicadoEn: null });
+    if (f.vista === 'CERRADOS') where.estado = 'CERRADO';
+    if (f.vista === 'ANULADOS') where.estado = 'ANULADO';
+    if (f.q) where.OR = [{ numero: { contains: f.q, mode: 'insensitive' } }, { descripcion: { contains: f.q, mode: 'insensitive' } }, { boleta: { contains: f.q, mode: 'insensitive' } }, { lugar: { contains: f.q, mode: 'insensitive' } }, { cabezal: { codigo: { contains: f.q, mode: 'insensitive' } } }];
+    const filas = await this.prisma.incidente.findMany({
+      where, take: f.limit, orderBy: f.vista === 'MULTAS_PENDIENTES' ? [{ fechaLimitePago: { sort: 'asc', nulls: 'last' } }] : [{ fecha: 'desc' }],
+      include: { cabezal: { select: { codigo: true } }, remolque: { select: { codigo: true } }, piloto: PILOTO, viaje: { select: { numero: true } }, ordenTrabajo: { select: { estado: true, total: true } } },
+    });
     return {
       data: filas.map((i) => ({
-        id: i.id, numero: i.numero, tipo: i.tipo, estado: i.estado, fecha: i.fecha, lugar: i.lugar, descripcion: i.descripcion,
-        unidad: i.cabezal?.codigo ?? i.remolque?.codigo ?? null, placa: i.cabezal?.placa ?? null, piloto: nombre(i.piloto), viaje: i.viaje?.numero ?? null,
-        orden: i.ordenTrabajo, responsable: i.responsable, autoridad: i.autoridad, numeroBoleta: i.numeroBoleta,
-        multa: estadoMulta(i, hoy, avisar), fechaLimitePago: ymd(i.fechaLimitePago), estadoReclamo: i.estadoReclamo,
-        ...costoIncidente(i),
+        id: i.id, numero: i.numero, tipo: i.tipo, tipoNombre: NOMBRE_TIPO[i.tipo], estado: i.estado, gravedad: i.gravedad, fecha: i.fecha, lugar: i.lugar, descripcion: i.descripcion, responsable: i.responsable,
+        unidad: i.cabezal?.codigo ?? i.remolque?.codigo ?? null, piloto: nombrePiloto(i.piloto), viaje: i.viaje?.numero ?? null,
+        multa: { monto: i.montoMulta, boleta: i.boleta, autoridad: i.autoridad, fechaLimitePago: ymd(i.fechaLimitePago), ...estadoMulta(i, h, avisar) },
+        estadoReclamo: i.estadoReclamo, descuentoPendiente: D(i.descuentoPiloto).gt(0) && !i.descuentoAplicadoEn ? i.descuentoPiloto : null,
+        costoNeto: costos({ ...i, costoTaller: i.ordenTrabajo && i.ordenTrabajo.estado !== 'ANULADA' ? i.ordenTrabajo.total : 0 }).costoNeto,
       })),
     };
   }
 
   async detalle(ctx: Ctx, id: number) {
-    await this.cargar(ctx, id);
-    const i = await this.prisma.incidente.findUniqueOrThrow({
-      where: { id },
-      include: {
-        cabezal: { select: { id: true, codigo: true, placa: true } }, remolque: { select: { id: true, codigo: true } }, piloto: PILOTO,
-        viaje: { select: { id: true, numero: true, origen: true, destino: true } }, ordenTrabajo: { select: { id: true, numero: true, estado: true, total: true } },
-        creadoPor: { select: { nombre: true } },
-        descuentos: { select: { monto: true, planilla: { select: { id: true, periodo: true, tipo: true, estado: true } } }, orderBy: { id: 'asc' } },
-      },
+    const i = await this.cargarCompleto(this.prisma, { id, sucursalId: this.sucursal(ctx) });
+    if (!i) throw noEncontrado('Incidente', id);
+    return { data: this.salida(i, await this.parametros.numero('incidentes.avisar_multa_dias'), hoy()) };
+  }
+
+  /** Por piloto, cabezal, tipo y autoridad en los últimos N días (sin anulados). */
+  async indicadores(ctx: Ctx, q: unknown) {
+    const { dias } = validar(filtroIndicadoresZ, q);
+    const desde = new Date(Date.now() - dias * DIA);
+    const filas = await this.prisma.incidente.findMany({
+      where: { sucursalId: this.sucursal(ctx), estado: { not: 'ANULADO' }, fecha: { gte: desde } },
+      include: { cabezal: { select: { codigo: true } }, piloto: PILOTO, ordenTrabajo: { select: { estado: true, total: true } } },
     });
-    const avisar = await this.parametros.numero('incidentes.avisar_multa_dias');
     return {
       data: {
-        ...i, piloto: i.piloto ? { id: i.piloto.id, nombre: nombre(i.piloto) } : null, creadoPor: i.creadoPor.nombre,
-        multa: estadoMulta(i, new Date(), avisar), ...costoIncidente(i),
-        porDescontar: r2(D(i.descuentoPiloto).minus(D(i.descontado))),
-        descuentos: i.descuentos.map((x) => ({ monto: x.monto, planillaId: x.planilla.id, periodo: x.planilla.periodo, tipo: x.planilla.tipo, estado: x.planilla.estado })),
+        dias, ...indicadores(filas.map((i) => ({
+          tipo: i.tipo, pilotoId: i.pilotoId, piloto: nombrePiloto(i.piloto), cabezalId: i.cabezalId, cabezal: i.cabezal?.codigo ?? null, autoridad: i.autoridad, responsable: i.responsable, montoMulta: i.montoMulta,
+          costoNeto: costos({ ...i, costoTaller: i.ordenTrabajo && i.ordenTrabajo.estado !== 'ANULADA' ? i.ordenTrabajo.total : 0 }).costoNeto,
+        }))),
       },
     };
   }
 
-  /** Resumen del período: totales por tipo, por piloto y por cabezal; multas sin pagar. */
-  async resumen(ctx: Ctx, q: { desde?: string; hasta?: string }) {
-    const sucursalId = this.sucursal(ctx);
-    const hasta = q.hasta ? new Date(`${q.hasta}T23:59:59-06:00`) : new Date();
-    const desde = q.desde ? new Date(`${q.desde}T00:00:00-06:00`) : new Date(hasta.getTime() - 365 * DIA);
-    const filas = await this.prisma.incidente.findMany({
-      where: { sucursalId, estado: { not: 'ANULADO' }, fecha: { gte: desde, lte: hasta } },
-      include: { cabezal: { select: { codigo: true } }, piloto: PILOTO },
-    });
-    const porTipo = agrupar(filas, (f) => f.tipo).map((g) => ({ ...g, tipo: g.clave, texto: TIPO_TEXTO[g.clave] }));
-    const porPiloto = agrupar(filas, (f) => nombre(f.piloto));
-    const porCabezal = agrupar(filas, (f) => f.cabezal?.codigo ?? null);
-    const sinPagar = filas.filter((f) => D(f.montoMulta).gt(0) && !f.pagadoEn);
-    const totales = { incidentes: filas.length, ...Object.fromEntries((['costo', 'recuperado', 'neto'] as const).map((k) => [k, suma(filas.map((f) => costoIncidente(f)[k]))])), multasSinPagar: sinPagar.length, montoSinPagar: suma(sinPagar.map((f) => f.montoMulta)), porDescontar: suma(filas.map((f) => D(f.descuentoPiloto).minus(D(f.descontado)))) };
-    return { data: { desde: ymd(desde), hasta: ymd(hasta), totales, porTipo, porPiloto, porCabezal } };
+  // ─────────────────────────────── Operaciones ───────────────────────────────
+
+  /** Revisa que unidad, piloto, viaje y orden existan, y completa unidad y piloto desde el viaje si no vienen. */
+  private async completar(tx: Tx, sucursalId: number, d: { cabezalId?: number | null; remolqueId?: number | null; pilotoId?: number | null; viajeId?: number | null; ordenTrabajoId?: number | null }) {
+    const r = { cabezalId: d.cabezalId ?? null, remolqueId: d.remolqueId ?? null, pilotoId: d.pilotoId ?? null };
+    if (d.viajeId) {
+      const v = await tx.viaje.findFirst({ where: { id: d.viajeId, sucursalId }, select: { cabezalId: true, remolqueId: true, pilotoId: true } });
+      if (!v) throw reglaNegocio('VIAJE_INVALIDO', 'Ese viaje no es de esta sede');
+      r.cabezalId ??= v.cabezalId; r.remolqueId ??= v.remolqueId; r.pilotoId ??= v.pilotoId;
+    }
+    if (r.cabezalId && !(await tx.cabezal.count({ where: { id: r.cabezalId } }))) throw reglaNegocio('CABEZAL_INVALIDO', 'El cabezal no existe');
+    if (r.remolqueId && !(await tx.remolque.count({ where: { id: r.remolqueId } }))) throw reglaNegocio('REMOLQUE_INVALIDO', 'El remolque no existe');
+    if (r.pilotoId && !(await tx.piloto.count({ where: { id: r.pilotoId } }))) throw reglaNegocio('PILOTO_INVALIDO', 'El piloto no existe');
+    if (d.ordenTrabajoId && !(await tx.ordenTrabajo.count({ where: { id: d.ordenTrabajoId, sucursalId } }))) throw reglaNegocio('ORDEN_INVALIDA', 'La orden de taller no es de esta sede');
+    return r;
   }
 
-  // ─────────────────────────────── Registro ───────────────────────────────
+  private async costoTaller(tx: Tx, ordenTrabajoId: number | null) {
+    if (!ordenTrabajoId) return D(0);
+    const o = await tx.ordenTrabajo.findUnique({ where: { id: ordenTrabajoId }, select: { total: true, estado: true } });
+    return o && o.estado !== 'ANULADA' ? D(o.total) : D(0);
+  }
 
   async crear(ctx: Ctx, body: unknown) {
     const d = validar(crearIncidenteZ, body);
     const sucursalId = this.sucursal(ctx);
-    const inc = await this.prisma.enTransaccion(async (tx) => {
-      const ref = await this.referencias(tx, d, sucursalId);
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_NUMERO_IN})`;
+    if (d.fecha.getTime() > Date.now() + 5 * 60_000) throw reglaNegocio('FECHA_FUTURA', 'La fecha del incidente no puede ser futura');
+    const r = await this.prisma.enTransaccion(async (tx) => {
+      // Desde un caso: completa lo que falte con lo que reportaron
+      const caso = d.casoId ? await tx.caso.findFirst({ where: { id: d.casoId, sucursalId }, select: { id: true, cabezalId: true, remolqueId: true, viajeId: true, incidente: { select: { numero: true } } } }) : null;
+      if (d.casoId && !caso) throw reglaNegocio('CASO_INVALIDO', 'Ese caso no es de esta sede');
+      if (caso?.incidente) throw conflicto('CASO_CON_INCIDENTE', `Ese caso ya tiene el incidente ${caso.incidente.numero}`);
+      const u = await this.completar(tx, sucursalId, { ...d, cabezalId: d.cabezalId ?? caso?.cabezalId, remolqueId: d.remolqueId ?? caso?.remolqueId, viajeId: d.viajeId ?? caso?.viajeId });
+      const viajeId = d.viajeId ?? caso?.viajeId ?? null;
+      const e = errorIncidente({ ...d, ...u, viajeId });
+      if (e) throw reglaNegocio('INCIDENTE_INVALIDO', e);
+
+      // La multa como gasto del viaje (para que no se cuente dos veces)
+      let costoViajeId: number | null = null;
+      if (d.enViaje !== 'NO') {
+        await tx.$executeRaw`SELECT id FROM viajes WHERE id = ${viajeId} FOR UPDATE`;
+        const v = await tx.viaje.findUniqueOrThrow({ where: { id: viajeId! }, select: { numero: true, estado: true } });
+        if (d.enViaje === 'YA_REGISTRADA') {
+          const libres = await tx.costoViaje.findMany({ where: { viajeId: viajeId!, tipo: 'MULTA', incidente: null }, orderBy: { id: 'asc' } });
+          const gasto = libres.find((c) => D(c.monto).eq(D(d.montoMulta!))) ?? libres[0];
+          if (!gasto) throw reglaNegocio('SIN_GASTO_MULTA', `El viaje ${v.numero} no tiene un gasto de multa sin ligar: use «Cargarla al viaje»`);
+          costoViajeId = gasto.id;
+        } else {
+          if (!admiteCostos(v.estado as never)) throw reglaNegocio('VIAJE_CERRADO', `El viaje ${v.numero} ya no admite gastos (${v.estado.toLowerCase()})`);
+          const c = await tx.costoViaje.create({ data: { viajeId: viajeId!, tipo: 'MULTA', monto: r2(d.montoMulta!), descripcion: `Multa ${[d.autoridad, d.boleta].filter(Boolean).join(' ')}`.trim(), documento: d.boleta, pagadoPorPiloto: d.pagadaPor === 'PILOTO', fecha: d.fecha, registradoPorId: ctx.usuario.sub, uuidCliente: randomUUID() } });
+          const t = await tx.costoViaje.aggregate({ where: { viajeId: viajeId! }, _sum: { monto: true } });
+          await tx.viaje.update({ where: { id: viajeId! }, data: { totalCostos: r2(t._sum.monto) } });
+          costoViajeId = c.id;
+        }
+      }
+
+      const montos = { montoMulta: d.montoMulta ?? null, pagadaPor: d.pagadaPor ?? null, costoDanos: d.costoDanos ?? 0, montoRecuperado: d.montoRecuperado ?? 0, descuentoPiloto: d.descuentoPiloto ?? 0, costoViajeId };
+      const c = costos({ ...montos, costoTaller: await this.costoTaller(tx, d.ordenTrabajoId ?? null) });
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_NUMERO_INCIDENTE})`;
       const ultimo = await tx.incidente.findFirst({ orderBy: { numero: 'desc' }, select: { numero: true } });
       const i = await tx.incidente.create({
         data: {
-          numero: siguienteNumero(ultimo?.numero, 'IN-'), sucursalId, tipo: d.tipo, fecha: d.fecha, lugar: d.lugar, descripcion: d.descripcion, ...ref,
-          autoridad: d.autoridad, numeroBoleta: d.numeroBoleta, montoMulta: r2(d.montoMulta ?? 0), fechaLimitePago: d.fechaLimitePago ?? null,
-          costoDanos: r2(d.costoDanos ?? 0), costoTerceros: r2(d.costoTerceros ?? 0), heridos: d.heridos ?? false, creadoPorId: ctx.usuario.sub,
+          numero: siguienteNumero(ultimo?.numero, 'IN-'), sucursalId, tipo: d.tipo, gravedad: d.gravedad, fecha: d.fecha, lugar: d.lugar, latitud: d.latitud ?? null, longitud: d.longitud ?? null,
+          descripcion: d.descripcion, ...u, viajeId, casoId: d.casoId ?? null, ordenTrabajoId: d.ordenTrabajoId ?? null, responsable: d.responsable,
+          autoridad: d.autoridad, boleta: d.boleta, montoMulta: d.montoMulta != null ? r2(d.montoMulta) : null, fechaLimitePago: d.fechaLimitePago ?? null, pagadaEn: d.pagadaEn ?? null, pagadaPor: d.pagadaPor ?? null, costoViajeId,
+          costoDanos: r2(d.costoDanos ?? 0), aseguradora: d.aseguradora, numeroReclamo: d.numeroReclamo, deducible: d.deducible != null ? r2(d.deducible) : null, estadoReclamo: d.estadoReclamo,
+          montoRecuperado: r2(d.montoRecuperado ?? 0), descuentoPiloto: r2(d.descuentoPiloto ?? 0), cuotasDescuento: d.cuotasDescuento ?? 1, costoNeto: c.costoNeto, creadoPorId: ctx.usuario.sub,
         },
       });
-      await this.audit.registrar(ctx, { accion: 'CREAR', entidad: 'Incidente', entidadId: i.id, despues: { numero: i.numero, tipo: i.tipo, montoMulta: i.montoMulta, costoDanos: i.costoDanos } }, tx);
-      return i;
+      await ligarEvidencias(tx, ctx, d.evidencias, { incidenteId: i.id });
+      await tx.incidenteNota.create({ data: { incidenteId: i.id, usuarioId: ctx.usuario.sub, texto: d.casoId ? 'Registrado desde el caso reportado' : 'Registrado', cambio: 'ABIERTO' } });
+      await this.audit.registrar(ctx, { accion: 'CREAR', entidad: 'Incidente', entidadId: i.id, despues: { numero: i.numero, tipo: d.tipo, ...u, viajeId, costoNeto: c.costoNeto, costoViajeId } }, tx);
+      return { i, costoViajeId };
     });
+    // Orden de taller para la reparación: se abre aparte (con sus propias reglas) y se liga al incidente
     let orden: string | null = null;
     if (d.abrirOrden) {
-      const r = await this.taller.crear(ctx, {
-        cabezalId: inc.cabezalId ?? undefined, remolqueId: inc.cabezalId ? undefined : inc.remolqueId ?? undefined, tipo: d.tipo === 'ACCIDENTE' ? 'CARROCERIA' : 'CORRECTIVO',
-        prioridad: d.ponerEnTaller ? 'ALTA' : 'MODERADA', descripcion: `${TIPO_TEXTO[d.tipo]} ${inc.numero}: ${d.descripcion}`.slice(0, 1000), ponerEnTaller: d.ponerEnTaller,
+      const inc = await this.prisma.incidente.findUniqueOrThrow({ where: { id: r.i.id }, select: { cabezalId: true, remolqueId: true } });
+      if (!inc.cabezalId && !inc.remolqueId) throw reglaNegocio('SIN_UNIDAD', 'Para abrir la orden de taller indique el cabezal o el remolque (el incidente sí quedó registrado)');
+      const o = await this.taller.crear(ctx, {
+        cabezalId: inc.cabezalId ?? undefined, remolqueId: inc.cabezalId ? undefined : inc.remolqueId ?? undefined, tipo: d.tipo === 'ACCIDENTE' || d.tipo === 'DANO_UNIDAD' ? 'CARROCERIA' : 'CORRECTIVO',
+        prioridad: d.ponerEnTaller ? 'ALTA' : 'MODERADA', descripcion: `${NOMBRE_TIPO[d.tipo]} ${r.i.numero}: ${d.descripcion}`.slice(0, 1000), ponerEnTaller: d.ponerEnTaller,
       });
-      await this.prisma.incidente.update({ where: { id: inc.id }, data: { ordenTrabajoId: r.data.id } });
-      orden = r.data.numero;
+      await this.prisma.incidente.update({ where: { id: r.i.id }, data: { ordenTrabajoId: o.data.id } });
+      orden = o.data.numero;
     }
-    return { data: { id: inc.id, numero: inc.numero }, message: `${TIPO_TEXTO[d.tipo]} registrado (${inc.numero})${orden ? ` con la orden de taller ${orden}` : ''}` };
+    const extra = (r.costoViajeId && d.enViaje === 'CARGAR' ? ' · la multa quedó como gasto del viaje' : '') + (orden ? ` · con la orden de taller ${orden}` : '');
+    return { data: { id: r.i.id, numero: r.i.numero }, message: `Incidente ${r.i.numero} registrado (${NOMBRE_TIPO[d.tipo].toLowerCase()})${extra}` };
   }
 
   async editar(ctx: Ctx, id: number, body: unknown) {
-    const d = validar(editarIncidenteZ, body);
+    const d = validar(editarIncidenteZ, body) as Record<string, unknown>;
     const sucursalId = this.sucursal(ctx);
-    const i = await this.prisma.enTransaccion(async (tx) => {
-      const i = await this.cargar(ctx, id, tx);
-      this.abiertoOError(i);
-      const ref = await this.referencias(tx, { cabezalId: d.cabezalId === undefined ? i.cabezalId : d.cabezalId, remolqueId: d.remolqueId === undefined ? i.remolqueId : d.remolqueId, pilotoId: d.pilotoId === undefined ? i.pilotoId : d.pilotoId, viajeId: d.viajeId === undefined ? i.viajeId : d.viajeId }, sucursalId);
-      if (ref.pilotoId !== i.pilotoId && D(i.descontado).gt(0)) throw reglaNegocio('YA_DESCONTADO', 'Ya se descontó parte al piloto: no se puede cambiar de piloto');
-      const datos = Object.fromEntries(Object.entries({ ...d, ...ref }).filter(([, v]) => v !== undefined));
-      for (const k of ['montoMulta', 'costoDanos', 'costoTerceros'] as const) if (d[k] != null) datos[k] = r2(d[k]).toNumber();
+    const r = await this.prisma.enTransaccion(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM incidentes WHERE id = ${id} FOR UPDATE`;
+      const i = await tx.incidente.findFirst({ where: { id, sucursalId } });
+      if (!i) throw noEncontrado('Incidente', id);
+      if (i.estado === 'ANULADO') throw reglaNegocio('INCIDENTE_ANULADO', `El incidente ${i.numero} está anulado`);
+      if (i.costoViajeId && d.montoMulta !== undefined && !D(d.montoMulta as number ?? 0).eq(D(i.montoMulta ?? 0))) throw reglaNegocio('MULTA_EN_VIAJE', 'La multa es un gasto del viaje: cambie el monto allá (quite el gasto y vuelva a cargarla)');
+      const fusion = { ...i, ...Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined)) } as Record<string, unknown>;
+      const e = errorIncidente(fusion);
+      if (e) throw reglaNegocio('INCIDENTE_INVALIDO', e);
+      const u = await this.completar(tx, sucursalId, fusion as never);
+      const c = costos({ ...(fusion as unknown as Montos), costoViajeId: i.costoViajeId, costoTaller: await this.costoTaller(tx, (fusion.ordenTrabajoId as number) ?? null) });
+      const cambios = Object.keys(d).filter((k) => d[k] !== undefined && String(d[k]) !== String((i as Record<string, unknown>)[k]));
+      const datos: Record<string, unknown> = { ...Object.fromEntries(Object.entries(d).filter(([, v]) => v !== undefined)), ...u, costoNeto: c.costoNeto };
+      for (const k of ['montoMulta', 'costoDanos', 'deducible', 'montoRecuperado', 'descuentoPiloto']) if (datos[k] != null) datos[k] = r2(datos[k] as number);
       await tx.incidente.update({ where: { id }, data: datos });
-      await this.audit.registrar(ctx, { accion: 'ACTUALIZAR', entidad: 'Incidente', entidadId: id, antes: i, despues: datos }, tx);
-      return i;
+      if (cambios.length) await tx.incidenteNota.create({ data: { incidenteId: id, usuarioId: ctx.usuario.sub, texto: `Actualizado: ${cambios.join(', ')}` } });
+      await this.audit.registrar(ctx, { accion: 'ACTUALIZAR', entidad: 'Incidente', entidadId: id, antes: Object.fromEntries(cambios.map((k) => [k, (i as Record<string, unknown>)[k]])), despues: Object.fromEntries(cambios.map((k) => [k, d[k]])) }, tx);
+      return { i, c };
     });
-    return { message: `Incidente ${i.numero} actualizado` };
+    return { data: { costoNeto: r.c.costoNeto }, message: `${r.i.numero} actualizado · costo neto Q${r.c.costoNeto.toFixed(2)}` };
   }
 
-  /** Pago de la multa, seguro, responsable, descuento al piloto y orden de taller de la reparación. */
-  async gestionar(ctx: Ctx, id: number, body: unknown) {
-    const d = validar(gestionarIncidenteZ, body);
-    const r = await this.prisma.enTransaccion(async (tx) => {
-      const i = await this.cargar(ctx, id, tx);
-      this.abiertoOError(i);
-      const datos: Prisma.IncidenteUncheckedUpdateInput = {};
-      if (d.responsable) datos.responsable = d.responsable;
-      if (d.pagadoEn !== undefined) {
-        if (D(i.montoMulta).lte(0) && d.pagadoEn) throw reglaNegocio('SIN_MULTA', 'Este incidente no tiene multa que pagar');
-        datos.pagadoEn = d.pagadoEn;
-        datos.montoPagado = d.pagadoEn ? r2(d.montoPagado ?? i.montoMulta) : 0;
-      } else if (d.montoPagado != null) datos.montoPagado = r2(d.montoPagado);
-      for (const k of ['aseguradora', 'numeroReclamo', 'estadoReclamo', 'reclamoEn'] as const) if (d[k] !== undefined) (datos as Record<string, unknown>)[k] = d[k];
-      if (d.estadoReclamo && d.estadoReclamo !== 'SIN_RECLAMO' && !(d.aseguradora ?? i.aseguradora)) throw reglaNegocio('SIN_ASEGURADORA', 'Indique la aseguradora del reclamo');
-      if (d.estadoReclamo === 'PRESENTADO' && !(d.reclamoEn ?? i.reclamoEn)) datos.reclamoEn = new Date();
-      if (d.deducible != null) datos.deducible = r2(d.deducible);
-      if (d.montoRecuperado != null) datos.montoRecuperado = r2(d.montoRecuperado);
-      const responsable = d.responsable ?? i.responsable;
-      if (d.descuentoPiloto != null || d.cuotasDescuento != null) {
-        const descuento = r2(d.descuentoPiloto ?? i.descuentoPiloto);
-        if (descuento.gt(0)) {
-          if (!i.pilotoId) throw reglaNegocio('SIN_PILOTO', 'Indique el piloto antes de registrar un descuento');
-          if (responsable !== 'PILOTO') throw reglaNegocio('RESPONSABLE', 'Solo se descuenta al piloto si él es el responsable');
-          const { costo } = costoIncidente({ ...i, ...datos } as typeof i);
-          if (descuento.gt(costo)) throw reglaNegocio('DESCUENTO_EXCESIVO', `El descuento no puede pasar del costo del incidente (${Q(costo)})`);
-        }
-        if (descuento.lt(D(i.descontado))) throw reglaNegocio('YA_DESCONTADO', `Ya se le descontaron ${Q(i.descontado)} en planillas aprobadas`);
-        datos.descuentoPiloto = descuento;
-        if (d.cuotasDescuento != null) datos.cuotasDescuento = d.cuotasDescuento;
-      } else if (d.responsable && d.responsable !== 'PILOTO' && D(i.descuentoPiloto).gt(0)) {
-        if (D(i.descontado).gt(0)) throw reglaNegocio('YA_DESCONTADO', 'Ya se descontó parte al piloto: el responsable sigue siendo el piloto');
-        datos.descuentoPiloto = 0;
-      }
-      if (d.ordenTrabajoId !== undefined) {
-        if (d.ordenTrabajoId && !(await tx.ordenTrabajo.count({ where: { id: d.ordenTrabajoId, sucursalId: i.sucursalId } }))) throw reglaNegocio('ORDEN_INVALIDA', 'La orden de taller no existe en esta sede');
-        datos.ordenTrabajoId = d.ordenTrabajoId;
-      }
-      if (i.estado === 'ABIERTO' && (datos.pagadoEn || (d.estadoReclamo && d.estadoReclamo !== 'SIN_RECLAMO'))) datos.estado = 'EN_TRAMITE';
-      const act = await tx.incidente.update({ where: { id }, data: datos });
-      // Si bajó el descuento, las cuotas de planillas en borrador que ya no caben se quitan (se recalculan al regenerar)
-      if (datos.descuentoPiloto !== undefined) await tx.descuentoIncidente.deleteMany({ where: { incidenteId: id, planilla: { estado: 'BORRADOR' } } });
-      await this.audit.registrar(ctx, { accion: 'GESTIONAR', entidad: 'Incidente', entidadId: id, antes: i, despues: datos }, tx);
-      return act;
+  /** Marca el descuento al piloto como aplicado (en planilla o en su liquidación). */
+  async aplicarDescuento(ctx: Ctx, id: number) {
+    const i = await this.prisma.incidente.findFirst({ where: { id, sucursalId: this.sucursal(ctx) } });
+    if (!i) throw noEncontrado('Incidente', id);
+    if (await this.prisma.descuentoIncidente.count({ where: { incidenteId: id, planilla: { estado: 'BORRADOR' } } })) throw reglaNegocio('DESCUENTO_EN_PLANILLA', 'Hay una cuota de este descuento en una planilla en borrador: apruébela o regenérela');
+    if (!D(i.descuentoPiloto).gt(0)) throw reglaNegocio('SIN_DESCUENTO', 'Este incidente no tiene descuento al piloto');
+    if (i.descuentoAplicadoEn) throw reglaNegocio('DESCUENTO_APLICADO', `El descuento ya se aplicó el ${ymd(i.descuentoAplicadoEn)}`);
+    await this.prisma.enTransaccion(async (tx) => {
+      await tx.incidente.update({ where: { id }, data: { descuentoAplicadoEn: hoy() } });
+      await tx.incidenteNota.create({ data: { incidenteId: id, usuarioId: ctx.usuario.sub, texto: `Descuento al piloto aplicado: Q${D(i.descuentoPiloto).toFixed(2)}` } });
+      await this.audit.registrar(ctx, { accion: 'APLICAR_DESCUENTO', entidad: 'Incidente', entidadId: id, despues: { monto: i.descuentoPiloto } }, tx);
     });
-    return { data: costoIncidente(r), message: `Incidente ${r.numero} actualizado · costo neto ${Q(costoIncidente(r).neto)}` };
+    return { message: `Descuento de Q${D(i.descuentoPiloto).toFixed(2)} marcado como aplicado` };
   }
 
   async cambiarEstado(ctx: Ctx, id: number, body: unknown) {
     const d = validar(estadoIncidenteZ, body);
-    if (d.estado === 'ANULADO' && !tienePermiso(ctx.usuario, 'incidentes.anular')) throw prohibido('Anular incidentes requiere el permiso incidentes.anular');
-    const i = await this.prisma.enTransaccion(async (tx) => {
-      const i = await this.cargar(ctx, id, tx);
-      this.abiertoOError(i);
-      if (d.estado === 'CERRADO') {
-        if (D(i.montoMulta).gt(0) && !i.pagadoEn) throw reglaNegocio('MULTA_SIN_PAGAR', 'Registre el pago de la multa antes de cerrar');
-        if (i.estadoReclamo === 'PRESENTADO' || i.estadoReclamo === 'APROBADO') throw reglaNegocio('RECLAMO_PENDIENTE', 'El reclamo al seguro sigue en trámite: registre lo que pagó o si lo rechazaron');
-        if (i.ordenTrabajoId && (await tx.ordenTrabajo.count({ where: { id: i.ordenTrabajoId, estado: { in: ['ABIERTA', 'EN_PROCESO'] } } }))) throw reglaNegocio('ORDEN_ABIERTA', 'La reparación sigue abierta en el taller');
-        if (i.responsable === 'SIN_DEFINIR') throw reglaNegocio('SIN_RESPONSABLE', 'Indique quién fue responsable antes de cerrar');
-      }
-      if (d.estado === 'ANULADO') {
-        if (D(i.descontado).gt(0)) throw reglaNegocio('YA_DESCONTADO', 'Ya se descontó parte al piloto en una planilla aprobada: no se puede anular');
-        await tx.descuentoIncidente.deleteMany({ where: { incidenteId: id, planilla: { estado: 'BORRADOR' } } });
-      }
-      // Cerrar no cancela lo que falte por descontar al piloto: sigue saliendo en las próximas planillas
-      await tx.incidente.update({
-        where: { id },
-        data: { estado: d.estado, ...(d.estado === 'CERRADO' ? { cerradoEn: new Date(), resolucion: d.comentario } : {}), ...(d.estado === 'ANULADO' ? { cerradoEn: new Date(), motivoAnulacion: d.comentario } : {}), ...(d.estado === 'EN_TRAMITE' ? { resolucion: d.comentario } : {}) },
-      });
-      await this.audit.registrar(ctx, { accion: d.estado === 'CERRADO' ? 'CERRAR' : d.estado === 'ANULADO' ? 'ANULAR' : 'EN_TRAMITE', entidad: 'Incidente', entidadId: id, antes: { estado: i.estado }, despues: { estado: d.estado, comentario: d.comentario } }, tx);
-      return i;
+    const r = await this.prisma.enTransaccion(async (tx) => {
+      const i = await tx.incidente.findFirst({ where: { id, sucursalId: this.sucursal(ctx) } });
+      if (!i) throw noEncontrado('Incidente', id);
+      if (!TRANSICIONES[i.estado].includes(d.estado)) throw reglaNegocio('ESTADO_INCIDENTE', `El incidente ${i.numero} está ${i.estado.toLowerCase().replace('_', ' ')}: no se puede pasar a ${d.estado.toLowerCase().replace('_', ' ')}`);
+      if (d.estado === 'CERRADO') { const b = bloqueoCierre(i); if (b) throw reglaNegocio('NO_SE_PUEDE_CERRAR', b); }
+      // Anular una multa que se cargó al viaje no borra el gasto: se avisa para quitarlo allá si corresponde
+      await tx.incidente.update({ where: { id }, data: { estado: d.estado, ...(d.estado === 'CERRADO' ? { resolucion: d.comentario, cerradoEn: new Date() } : {}), ...(d.estado === 'ANULADO' ? { motivoAnulacion: d.comentario } : {}), ...(d.estado === 'ABIERTO' ? { cerradoEn: null } : {}) } });
+      await tx.incidenteNota.create({ data: { incidenteId: id, usuarioId: ctx.usuario.sub, texto: d.comentario, cambio: `${i.estado} → ${d.estado}` } });
+      await this.audit.registrar(ctx, { accion: d.estado, entidad: 'Incidente', entidadId: id, antes: { estado: i.estado }, despues: { estado: d.estado, comentario: d.comentario } }, tx);
+      return { numero: i.numero, enViaje: i.costoViajeId != null };
     });
-    return { message: { EN_TRAMITE: `Incidente ${i.numero} en trámite`, CERRADO: `Incidente ${i.numero} cerrado`, ANULADO: `Incidente ${i.numero} anulado` }[d.estado] };
+    const msg = { ABIERTO: 'reabierto', EN_TRAMITE: 'en trámite', CERRADO: 'cerrado', ANULADO: 'anulado' }[d.estado];
+    return { message: `Incidente ${r.numero} ${msg}${d.estado === 'ANULADO' && r.enViaje ? '. Su multa sigue como gasto del viaje: quítela allá si no corresponde' : ''}` };
   }
 
-  // ─────────────────────────────── Avisos ───────────────────────────────
+  async agregarNota(ctx: Ctx, id: number, body: unknown) {
+    const d = validar(notaIncidenteZ, body);
+    await this.prisma.enTransaccion(async (tx) => {
+      const i = await tx.incidente.findFirst({ where: { id, sucursalId: this.sucursal(ctx) }, select: { id: true } });
+      if (!i) throw noEncontrado('Incidente', id);
+      await tx.incidenteNota.create({ data: { incidenteId: id, usuarioId: ctx.usuario.sub, texto: d.texto } });
+      await ligarEvidencias(tx, ctx, d.evidencias, { incidenteId: id });
+    });
+    return { message: d.evidencias.length ? `Seguimiento con ${d.evidencias.length} foto(s) agregado` : 'Seguimiento agregado' };
+  }
 
-  /** Para la campana: multas vencidas o por vencer, reclamos al seguro sin respuesta y accidentes sin responsable. */
-  async avisos(ctx: Ctx) {
-    const sucursalId = this.sucursal(ctx);
-    const [avisar, diasReclamo] = await Promise.all([this.parametros.numero('incidentes.avisar_multa_dias'), this.parametros.numero('incidentes.dias_reclamo')]);
-    const abiertos = await this.prisma.incidente.findMany({ where: { sucursalId, estado: { in: [...ABIERTOS] } }, select: { id: true, numero: true, tipo: true, montoMulta: true, pagadoEn: true, fechaLimitePago: true, estadoReclamo: true, reclamoEn: true, responsable: true, fecha: true, cabezal: { select: { codigo: true } } } });
-    const hoy = new Date();
-    const h = ymd(hoy);
+  // ─────────────────────────────── Avisos y costos ───────────────────────────────
+
+  /** Para la campana: multas por vencer o vencidas, reclamos sin movimiento, descuentos pendientes y graves abiertos. */
+  async avisos(sucursalId: number) {
+    const h = hoy();
+    const [avisar, sinMovimiento] = await Promise.all([this.parametros.numero('incidentes.avisar_multa_dias'), this.parametros.numero('incidentes.reclamo_sin_movimiento_dias')]);
+    const Q = (n: Decimal) => `Q${n.toNumber().toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const lista: { id: string; tipo: string; nivel: 'info' | 'aviso' | 'critico'; titulo: string; detalle: string; ruta: string }[] = [];
-    const multas = abiertos.map((i) => ({ i, m: estadoMulta(i, hoy, avisar) }));
-    const vencidas = multas.filter((x) => x.m?.estado === 'VENCIDA');
-    const pronto = multas.filter((x) => x.m?.estado === 'POR_VENCER');
-    if (vencidas.length) lista.push({ id: `multas-vencidas:${h}:${vencidas.length}`, tipo: 'incidente', nivel: 'critico', titulo: `${vencidas.length} multa(s) vencida(s) sin pagar: ${Q(suma(vencidas.map((x) => x.i.montoMulta)))}`, detalle: 'Pagarlas a tiempo evita recargos y que bloqueen la tarjeta de circulación.', ruta: '/home/incidentes?vista=MULTAS' });
-    if (pronto.length) lista.push({ id: `multas-por-vencer:${h}:${pronto.length}`, tipo: 'incidente', nivel: 'aviso', titulo: `${pronto.length} multa(s) vencen en los próximos ${avisar} días`, detalle: pronto.slice(0, 4).map((x) => `${x.i.numero}${x.i.cabezal ? ` (${x.i.cabezal.codigo})` : ''}: ${Q(x.i.montoMulta)}`).join(' · '), ruta: '/home/incidentes?vista=MULTAS' });
-    const reclamos = abiertos.filter((i) => i.estadoReclamo === 'PRESENTADO' && i.reclamoEn && hoy.getTime() - i.reclamoEn.getTime() > diasReclamo * DIA);
-    if (reclamos.length) lista.push({ id: `reclamos-seguro:${h}:${reclamos.length}`, tipo: 'incidente', nivel: 'aviso', titulo: `${reclamos.length} reclamo(s) al seguro sin respuesta hace más de ${diasReclamo} días`, detalle: reclamos.slice(0, 4).map((i) => i.numero).join(' · '), ruta: '/home/incidentes' });
-    const sinResp = abiertos.filter((i) => i.tipo === 'ACCIDENTE' && i.responsable === 'SIN_DEFINIR' && hoy.getTime() - i.fecha.getTime() > 7 * DIA);
-    if (sinResp.length) lista.push({ id: `accidentes-sin-responsable:${h}:${sinResp.length}`, tipo: 'incidente', nivel: 'info', titulo: `${sinResp.length} accidente(s) de hace más de una semana sin responsable`, detalle: 'Defina si fue la empresa, el piloto o un tercero para cerrar el costo.', ruta: '/home/incidentes' });
+    const multas = await this.prisma.incidente.findMany({ where: { sucursalId, estado: { not: 'ANULADO' }, montoMulta: { gt: 0 }, pagadaEn: null }, select: { montoMulta: true, pagadaEn: true, fechaLimitePago: true } });
+    const vencidas = multas.filter((m) => estadoMulta(m, h, avisar).estado === 'VENCIDA');
+    const pronto = multas.filter((m) => estadoMulta(m, h, avisar).estado === 'POR_VENCER');
+    if (vencidas.length) lista.push({ id: `multas-vencidas:${ymd(h)}:${vencidas.length}`, tipo: 'incidentes', nivel: 'critico', titulo: `${vencidas.length} multa(s) sin pagar pasaron su fecha límite`, detalle: `Total ${Q(suma(vencidas.map((m) => m.montoMulta!)))}. Pueden subir con recargos.`, ruta: '/home/incidentes?vista=MULTAS_PENDIENTES' });
+    if (pronto.length) lista.push({ id: `multas-por-vencer:${ymd(h)}:${pronto.length}`, tipo: 'incidentes', nivel: 'aviso', titulo: `${pronto.length} multa(s) vencen en los próximos ${avisar} días`, detalle: `Por pagar: ${Q(suma(pronto.map((m) => m.montoMulta!)))}.`, ruta: '/home/incidentes?vista=MULTAS_PENDIENTES' });
+    const reclamos = await this.prisma.incidente.findMany({ where: { sucursalId, estado: { not: 'ANULADO' }, estadoReclamo: { in: ['EN_TRAMITE', 'APROBADO'] } }, select: { numero: true, notas: { select: { creadoEn: true }, orderBy: { creadoEn: 'desc' }, take: 1 }, actualizadoEn: true } });
+    const quietos = reclamos.filter((r) => (Date.now() - Math.max(r.actualizadoEn.getTime(), r.notas[0]?.creadoEn.getTime() ?? 0)) / DIA > sinMovimiento);
+    if (quietos.length) lista.push({ id: `reclamos-quietos:${ymd(h)}:${quietos.length}`, tipo: 'incidentes', nivel: 'aviso', titulo: `${quietos.length} reclamo(s) al seguro sin movimiento en ${sinMovimiento} días`, detalle: quietos.map((r) => r.numero).join(', '), ruta: '/home/incidentes?vista=RECLAMOS' });
+    const descuentos = await this.prisma.incidente.aggregate({ where: { sucursalId, estado: { not: 'ANULADO' }, descuentoPiloto: { gt: 0 }, descuentoAplicadoEn: null }, _count: true, _sum: { descuentoPiloto: true } });
+    if (descuentos._count) lista.push({ id: `descuentos-piloto:${ymd(h)}:${descuentos._count}`, tipo: 'incidentes', nivel: 'info', titulo: `${descuentos._count} descuento(s) a pilotos por aplicar`, detalle: `Total ${Q(r2(descuentos._sum.descuentoPiloto ?? 0))}: inclúyalos en la planilla o la liquidación.`, ruta: '/home/incidentes?vista=DESCUENTOS' });
+    const graves = await this.prisma.incidente.count({ where: { sucursalId, estado: { in: [...ABIERTOS] }, gravedad: 'GRAVE' } });
+    if (graves) lista.push({ id: `incidentes-graves:${ymd(h)}:${graves}`, tipo: 'incidentes', nivel: 'critico', titulo: `${graves} incidente(s) grave(s) abiertos`, detalle: 'Dé seguimiento hasta cerrarlos.', ruta: '/home/incidentes' });
     return lista;
+  }
+
+  /** Partida del costo por km: lo que los incidentes le cuestan a la flota en el período, sin contar dos veces. */
+  async ajusteCostoKm(desde: Date, hasta: Date) {
+    const filas = await this.prisma.incidente.findMany({
+      where: { estado: { not: 'ANULADO' }, fecha: { gte: desde, lte: hasta } },
+      select: { montoMulta: true, pagadaPor: true, costoDanos: true, montoRecuperado: true, descuentoPiloto: true, costoViajeId: true, ordenTrabajo: { select: { estado: true, total: true } } },
+    });
+    return r2(suma(filas.map((i) => costos({ ...i, costoTaller: i.ordenTrabajo && i.ordenTrabajo.estado !== 'ANULADA' ? i.ordenTrabajo.total : 0 }).ajusteCostoKm)));
   }
 }

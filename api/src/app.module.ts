@@ -85,6 +85,8 @@ import { SistemaModule } from './modules/sistema/sistema.module';
     LlantasModule,
     GerenciaModule,
     TallerModule,
+    IncidentesModule,
+    LlantasModule,
     CombustibleModule,
     InspeccionesModule,
     CasosModule,

@@ -15,6 +15,7 @@ import { ParametrosService } from '../../common/parametros/parametros.service';
 import { avisosCargas, CargasLaboralesService, Concepto, partidasCargas } from '../../common/costos/cargas-laborales';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { DepreciacionService } from '../../common/costos/depreciacion.service';
+import { IncidentesService } from '../incidentes/incidentes.service';
 import { D, Decimal, r2, suma } from '../../common/money';
 import { sumarDias } from '../../common/fecha';
 
@@ -35,7 +36,7 @@ export interface CostoKm {
 
 @Injectable()
 export class CostoKmService {
-  constructor(private readonly prisma: PrismaService, private readonly parametros: ParametrosService, private readonly cargasLaborales: CargasLaboralesService, private readonly depreciacion: DepreciacionService) {}
+  constructor(private readonly prisma: PrismaService, private readonly parametros: ParametrosService, private readonly cargasLaborales: CargasLaboralesService, private readonly depreciacion: DepreciacionService, private readonly incidentes: IncidentesService) {}
 
   async calcular(hasta: Date = new Date()): Promise<CostoKm> {
     const dias = await this.parametros.numero('cotizador.dias_historial');
@@ -44,10 +45,11 @@ export class CostoKmService {
     const inicio = sumarDias(fin, -dias);
     const rango = { gte: inicio, lte: fin };
 
-    const [viajes, ordenes, llantas, gastos, planillas, cargasSueltas] = await Promise.all([
+    const [viajes, ordenes, llantas, reencauches, gastos, planillas, cargasSueltas] = await Promise.all([
       this.prisma.viaje.findMany({ where: { estado: { in: ['FINALIZADO', 'LIQUIDADO'] }, fechaLlegada: rango }, select: { kmSalida: true, kmLlegada: true } }),
       this.prisma.ordenTrabajo.aggregate({ where: { estado: 'CERRADA', fechaCierre: rango }, _sum: { total: true } }),
       this.prisma.llanta.aggregate({ where: { fechaCompra: rango }, _sum: { precio: true } }),
+      this.prisma.reencaucheLlanta.aggregate({ where: { resultado: 'REGRESO', fechaRegreso: rango }, _sum: { costo: true } }),
       this.prisma.gasto.aggregate({ where: { estado: 'REGISTRADO', viajeId: null, fecha: rango }, _sum: { monto: true } }),
       this.prisma.planilla.findMany({ where: { estado: { in: ['APROBADA', 'PAGADA'] }, fechaInicio: rango }, select: { detalles: { select: { totalDevengado: true, bonificacionIncentivo: true, comisiones: true } } } }),
       this.prisma.cargaCombustible.aggregate({ where: { anulada: false, viajeId: null, fecha: rango }, _sum: { total: true } }),
@@ -81,6 +83,9 @@ export class CostoKmService {
     if (fuenteSueldos === 'NINGUNA') avisos.push('No hay planillas ni empleados activos: el costo por km no incluye sueldos.');
     avisos.push(...avisosCargas(cargas));
 
+    // Incidentes y multas: lo que le quedó a la empresa (sin el taller ni las multas que ya son gasto de un viaje)
+    const incidentes = await this.incidentes.ajusteCostoKm(inicio, fin);
+
     // Depreciación de cabezales y remolques en el mismo período (cuánto valor perdieron mientras recorrían esos km)
     const dep = await this.depreciacion.calcular({ hasta: fin, desde: inicio });
     const depreciacion = { monto: dep.totales.periodo, incluida: dep.incluidaEnCostos, unidades: dep.unidades.filter((u) => u.periodo.gt(0)).length };
@@ -89,11 +94,12 @@ export class CostoKmService {
 
     const partidas = [
       { concepto: 'Taller y repuestos', monto: r2(ordenes._sum.total) },
-      { concepto: 'Llantas compradas', monto: r2(llantas._sum.precio) },
+      { concepto: 'Llantas compradas y reencauches', monto: r2(D(llantas._sum.precio ?? 0).plus(D(reencauches._sum.costo ?? 0))) },
       { concepto: fuenteSueldos === 'ESTIMADO' ? 'Sueldos y bonificación (estimado)' : 'Sueldos y bonificación', monto: r2(sueldos) },
       ...partidasCargas(cargas, baseAfecta),
       ...(depreciacion.incluida ? [{ concepto: 'Depreciación de cabezales y remolques', monto: depreciacion.monto }] : []),
       { concepto: 'Gastos de operación', monto: r2(gastos._sum.monto) },
+      ...(!incidentes.isZero() ? [{ concepto: 'Incidentes y multas (neto de seguro y descuentos)', monto: incidentes }] : []),
       { concepto: 'Combustible fuera de viajes', monto: r2(cargasSueltas._sum.total) },
     ];
     const total = r2(suma(partidas.map((p) => p.monto)));
