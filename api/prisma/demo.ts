@@ -221,6 +221,14 @@ async function main() {
   // El C-01 está en el patio (con GPS, motor apagado)
   for (let m = 60; m >= 0; m -= 15) rastreo.push({ cabezalId: cabezales[0].id, fecha: new Date(Date.now() - m * 60_000), latitud: D(14.5867), longitud: D(-90.5513), velocidad: D(0), motorEncendido: false, fuente: 'GPS' });
   await prisma.posicionGps.createMany({ data: rastreo });
+  // Geocercas: el predio (C-01 adentro), la parada de Escuintla, el puerto del cliente (destino del C-02) y una zona de riesgo en el camino
+  const [lr, gr] = tramo(gt, esc, 0.5);
+  await prisma.geocerca.createMany({ data: [
+    { sucursalId: sucursal.id, nombre: 'Predio central', tipo: 'PREDIO', latitud: D(14.5867), longitud: D(-90.5513), radioM: 300, creadoPorId: admin.id },
+    { sucursalId: sucursal.id, nombre: 'Gasolinera Escuintla', tipo: 'GASOLINERA', latitud: D(esc[0]), longitud: D(esc[1]), radioM: 400, creadoPorId: admin.id },
+    { sucursalId: sucursal.id, nombre: 'Puerto Quetzal · patio de contenedores', tipo: 'PUERTO', terceroId: clientes[0].id, latitud: D(pq[0]), longitud: D(pq[1]), radioM: 1500, creadoPorId: admin.id },
+    { sucursalId: sucursal.id, nombre: 'Tramo de riesgo (asaltos reportados)', tipo: 'ZONA_RIESGO', latitud: D(lr.toFixed(6)), longitud: D(gr.toFixed(6)), radioM: 1500, creadoPorId: admin.id },
+  ] });
   await prisma.eventoViaje.create({ data: { viajeId: enRuta.id, tipo: 'PARADA', texto: 'Combustible y almuerzo en Escuintla', latitud: D(esc[0]), longitud: D(esc[1]), ocurridoEn: new Date(inicio + 75 * 60_000), registradoPorId: admin.id } });
 
   const c5d = await prisma.cabezal.findUniqueOrThrow({ where: { id: cabezales[4].id } });
@@ -336,7 +344,7 @@ async function main() {
     { sucursalId: sucursal.id, anio: anioP, mes: mesP, cabezalId: cabezales[0].id, monto: D(2500), notas: 'Solo el servicio de aceite', actualizadoPor: admin.id },
   ] });
 
-  console.log(`✔ Datos de prueba: ${cabezales.length} cabezales, ${pilotos.length} pilotos, ${remolques.length} remolques, ${clientes.length} clientes, ${rutas.length} rutas, ${numero - 1} viajes, 4 órdenes de taller, 2 cuentas por cobrar, 3 incidentes, 2 presupuestos de mantenimiento, 2 inspecciones, 2 casos y ${rastreo.length} posiciones GPS${claveDemo ? ' · usuarios piloto1 a piloto5 para la app' : ' (sin usuarios de la app: defina DEMO_CLAVE_PILOTOS)'}.`);
+  console.log(`✔ Datos de prueba: ${cabezales.length} cabezales, ${pilotos.length} pilotos, ${remolques.length} remolques, ${clientes.length} clientes, ${rutas.length} rutas, ${numero - 1} viajes, 4 órdenes de taller, 2 cuentas por cobrar, 3 incidentes, 2 presupuestos de mantenimiento, 2 inspecciones, 2 casos, ${rastreo.length} posiciones GPS y 4 geocercas${claveDemo ? ' · usuarios piloto1 a piloto5 para la app' : ' (sin usuarios de la app: defina DEMO_CLAVE_PILOTOS)'}.`);
 }
 
 main()

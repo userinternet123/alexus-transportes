@@ -9,7 +9,7 @@ import { Etiqueta } from './comun'
 import { enviar, ent, fechaHora, hace, num, useConsulta } from './util'
 
 const FORMATOS = {
-  TRACCAR: { texto: 'Traccar', ayuda: 'En traccar.xml: forward.enable=true, forward.json=true y forward.url con la dirección de abajo (?token=…). Sirve para la mayoría de equipos (Teltonika, Queclink, Concox, Coban…).' },
+  TRACCAR: { texto: 'Traccar (recomendado)', ayuda: 'Traccar recibe a casi cualquier equipo (Teltonika, Queclink, Concox, Coban, Ruptela…) y reenvía cada posición aquí. Al crear la integración verá la configuración lista para copiar en traccar.xml.' },
   FLESPI: { texto: 'flespi', ayuda: 'En flespi cree un «stream» HTTP hacia la dirección de abajo y ponga el token en el encabezado X-Token.' },
   GENERICO: { texto: 'Genérico (JSON)', ayuda: 'Cualquier proveedor que mande JSON por webhook. Indique en qué campo viene cada dato (puede usar puntos: posicion.lat).' },
 }
@@ -74,6 +74,7 @@ export default function IntegracionGps() {
                 {num(i.recibidas)} posiciones recibidas · {num(i.descartadas)} descartadas · {i.ultimaRecepcion ? `última ${hace(i.ultimaRecepcion)} (${fechaHora(i.ultimaRecepcion)})` : 'aún no llega nada'}
               </p>
               {i.ultimoAviso && <p className="mt-1 text-xs text-amber-700">Último aviso: {i.ultimoAviso}</p>}
+              {i.formato === 'TRACCAR' && <ConfigTraccar url={urlEntrada(i.ruta)} token={tokenNuevo?.id === i.id ? tokenNuevo.token : null} abierto={tokenNuevo?.id === i.id} />}
               {editando?.id === i.id && <Formulario actual={i} onListo={() => { setEditando(null); recargar() }} onCancelar={() => setEditando(null)} />}
             </li>
           ))}
@@ -81,6 +82,36 @@ export default function IntegracionGps() {
       </section>
       <Identificadores key={d.cabezales.map((c) => `${c.id}:${c.gpsId ?? ''}`).join('|')} cabezales={d.cabezales} onGuardado={recargar} />
     </div>
+  )
+}
+
+/** Lo que se pega en traccar.xml (Traccar 5 y 6) para que reenvíe cada posición a esta integración. */
+function configTraccar(url, token) {
+  const destino = `${url}?token=${token ?? 'PEGUE_AQUI_EL_TOKEN'}`.replace(/&/g, '&amp;')
+  return [
+    '<!-- ALEXUS Transportes: reenviar cada posición -->',
+    '<entry key=\'forward.enable\'>true</entry>',
+    '<entry key=\'forward.type\'>json</entry>',
+    '<entry key=\'forward.json\'>true</entry>',
+    `<entry key='forward.url'>${destino}</entry>`,
+    '<entry key=\'forward.retry.enable\'>true</entry>',
+  ].join('\n')
+}
+
+function ConfigTraccar({ url, token, abierto }) {
+  const texto = configTraccar(url, token)
+  return (
+    <details open={abierto} className="mt-2 rounded-control border bg-gray-50 p-2 text-xs">
+      <summary className="cursor-pointer font-medium text-gray-700">Configuración para Traccar</summary>
+      <ol className="mt-2 list-decimal space-y-1 pl-5 text-gray-700">
+        <li>En Traccar, cree cada equipo con su <b>IMEI como identificador</b> y anote ese mismo IMEI abajo, en el cabezal.</li>
+        <li>Pegue estas líneas dentro de <code>&lt;properties&gt;</code> en <code>conf/traccar.xml</code>{token ? '' : ' (cambie PEGUE_AQUI_EL_TOKEN por el token; si no lo tiene, use «Renovar token»)'} y reinicie Traccar.</li>
+        <li>Mueva una unidad o espere su siguiente reporte: aquí sube «posiciones recibidas» y en «Dónde están ahora» aparece como GPS.</li>
+      </ol>
+      <pre className="mt-2 overflow-x-auto rounded bg-white p-2">{texto}</pre>
+      <button type="button" onClick={() => copiar(texto)} className="text-green-700 hover:underline">Copiar configuración</button>
+      <span className="ml-2 text-gray-500">La dirección debe ser alcanzable desde el servidor de Traccar (use la dirección pública del sistema, no localhost).</span>
+    </details>
   )
 }
 

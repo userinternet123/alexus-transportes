@@ -433,6 +433,29 @@ await paso('Integración GPS: proveedor Traccar con token, IMEI del cabezal y po
   return `integración #${nueva.id} · entrada ${r.status} (${JSON.stringify(j.data ?? j)}) · recibidas ${l.recibidas} · pausada responde ${pausada.status}`;
 });
 
+await paso('Geocercas: visita con entrada y salida y estadía por encima del tiempo libre', async () => {
+  const cab = contexto.cabezal;
+  // Un lugar distinto en cada corrida (la prueba se puede repetir sobre la misma base)
+  const centro = { lat: Number((14.1 + Math.random() * 0.6).toFixed(6)), lng: Number((-91.4 + Math.random() * 0.6).toFixed(6)) };
+  const g = ok(await http('POST', '/gps/geocercas', { nombre: 'Bodega de prueba', tipo: 'CLIENTE', latitud: centro.lat, longitud: centro.lng, radioM: 300 })).data;
+  espera(await http('POST', '/gps/geocercas', { nombre: 'Mal', tipo: 'CLIENTE', latitud: 14.2, longitud: -90.9, radioM: 10 }), 'VALIDACION');
+  // Llega, espera 4 h 10 min y sale (posiciones de hace 6 h)
+  const t0 = Date.now() - 6 * 3_600_000;
+  try {
+  const pts = [[-10, 0.02], ...Array.from({ length: 26 }, (_, i) => [i * 10, 0]), [260, 0.02]].map(([m, d]) => ({ cabezalId: cab.id, fecha: new Date(t0 + m * 60_000).toISOString(), latitud: centro.lat + d, longitud: centro.lng }));
+  ok(await http('POST', '/gps/posiciones', { posiciones: pts }));
+  const q = new URLSearchParams({ desde: new Date(t0 - 3_600_000).toISOString(), hasta: new Date().toISOString(), geocercaId: g.id });
+  const v = ok(await http('GET', `/gps/geocercas/visitas?${q}`)).data;
+  const vis = v.visitas[0];
+  if (v.visitas.length !== 1 || vis.minutos !== 260 || vis.adentro) throw new Error(`esperaba 1 visita de 260 min: ${JSON.stringify(v.visitas)}`);
+  if (vis.estadiaMin !== 260 - v.libreHoras * 60) throw new Error(`estadía mal calculada: ${vis.estadiaMin}`);
+  const l = ok(await http('GET', '/gps/geocercas')).data;
+  return `${l.length} geocercas · visita ${vis.cabezal} ${vis.minutos} min · estadía ${vis.estadiaMin} min (libres ${v.libreHoras} h)`;
+  } finally {
+    await http('PUT', `/gps/geocercas/${g.id}`, { activo: false });
+  }
+});
+
 await paso('Avisos en la campana (mantenimiento, llantas, multas, presupuesto, documentos, GPS)', async () => {
   const n = ok(await http('GET', '/notificaciones')).data;
   const tipos = [...new Set(n.map((x) => x.tipo))];

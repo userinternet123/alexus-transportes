@@ -65,6 +65,8 @@ export const PARAMETROS_DEFECTO: Record<string, { valor: string; tipo: string; m
   'gps.velocidad_max': { valor: '80', tipo: 'number', modulo: 'Rastreo GPS', descripcion: 'Velocidad máxima permitida (km/h): arriba de esto se marca exceso' },
   'gps.parada_min': { valor: '20', tipo: 'number', modulo: 'Rastreo GPS', descripcion: 'Minutos detenido en el mismo lugar para contar como parada en el recorrido' },
   'gps.sin_senal_horas': { valor: '3', tipo: 'number', modulo: 'Rastreo GPS', descripcion: 'Horas sin posición de un cabezal en ruta para avisar que no tiene señal' },
+  'gps.estadia_libre_horas': { valor: '3', tipo: 'number', modulo: 'Rastreo GPS', descripcion: 'Horas libres en cliente, puerto o aduana: lo que pase de esto es estadía (aviso y reporte para cobrarla)' },
+  'gps.geocerca_min_minutos': { valor: '5', tipo: 'number', modulo: 'Rastreo GPS', descripcion: 'Minutos mínimos dentro de una geocerca para contar como visita (menos es pasar de largo)' },
   'mantenimiento.aviso_km': { valor: '1000', tipo: 'number', modulo: 'Mantenimiento', descripcion: 'Km de anticipación con que se avisa un servicio' },
   'flota.aviso_documentos_dias': { valor: '30', tipo: 'number', modulo: 'Flota', descripcion: 'Días de anticipación para avisar vencimientos (seguro, tarjeta, licencia)' },
   'rrhh.igss_laboral': { valor: '4.83', tipo: 'number', modulo: 'RRHH', descripcion: 'Cuota laboral IGSS (%)' },

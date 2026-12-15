@@ -1844,3 +1844,32 @@ model IntegracionGps {
 
   @@map("integraciones_gps")
 }
+
+enum TipoGeocerca {
+  CLIENTE
+  PREDIO
+  PUERTO
+  ADUANA
+  TALLER
+  GASOLINERA
+  ZONA_RIESGO
+  OTRO
+}
+
+/// Círculo en el mapa (cliente, predio, puerto, aduana, zona de riesgo…). Las visitas se calculan de las posiciones GPS.
+model Geocerca {
+  id          Int          @id @default(autoincrement())
+  sucursalId  Int          @map("sucursal_id")
+  nombre      String
+  tipo        TipoGeocerca @default(OTRO)
+  terceroId   Int?         @map("tercero_id") // el cliente dueño del lugar, para ligar la visita con sus viajes
+  latitud     Decimal      @db.Decimal(9, 6)
+  longitud    Decimal      @db.Decimal(9, 6)
+  radioM      Int          @map("radio_m")
+  activo      Boolean      @default(true)
+  creadoPorId Int          @map("creado_por_id")
+  creadoEn    DateTime     @default(now()) @map("creado_en")
+
+  @@index([sucursalId, activo])
+  @@map("geocercas")
+}

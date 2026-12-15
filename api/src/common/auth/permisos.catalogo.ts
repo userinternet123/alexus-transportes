@@ -106,7 +106,7 @@ export const PERMISOS: Record<string, { modulo: string; descripcion: string }> =
   // Rastreo GPS
   'gps.ver': { modulo: 'Rastreo GPS', descripcion: 'Ver la ubicación de las unidades, su recorrido y excesos de velocidad' },
   'gps.registrar': { modulo: 'Rastreo GPS', descripcion: 'Enviar posiciones (proveedor de GPS o app del piloto)' },
-  'gps.configurar': { modulo: 'Rastreo GPS', descripcion: 'Conectar proveedores de GPS y asignar el IMEI de cada cabezal' },
+  'gps.configurar': { modulo: 'Rastreo GPS', descripcion: 'Conectar proveedores de GPS, asignar el IMEI de cada cabezal y definir geocercas' },
 
   // Reportería
   'reportes.viajes': { modulo: 'Reportes', descripcion: 'Reportes de viajes e ingresos' },

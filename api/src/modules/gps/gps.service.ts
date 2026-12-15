@@ -15,6 +15,7 @@ import { ParametrosService } from '../../common/parametros/parametros.service';
 import { validar } from '../../common/pipes/zod';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { LicenciaService } from '../licencia/licencia.service';
+import { GeocercasService } from './geocercas.service';
 import { adaptar, FORMATOS, FormatoGps, mapeoZ, normalizar, PosicionLeida } from './adaptadores';
 import { lotePosicionesZ, Punto, recorrido, recorridoZ } from './gps.logica';
 
@@ -42,7 +43,7 @@ function reducir<T>(p: T[], max: number): T[] {
 
 @Injectable()
 export class GpsService {
-  constructor(private readonly prisma: PrismaService, private readonly parametros: ParametrosService, private readonly audit: AuditService, private readonly licencia: LicenciaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly parametros: ParametrosService, private readonly audit: AuditService, private readonly licencia: LicenciaService, private readonly geocercas: GeocercasService) {}
 
   private sucursal(ctx: Ctx) {
     if (!ctx.sucursalId) throw reglaNegocio('SUCURSAL_REQUERIDA', 'Elija la sede de trabajo');
@@ -338,6 +339,7 @@ export class GpsService {
       if (!u || (ahora - u.fecha.getTime()) / HORA > sinSenal) mudos.push(`${v.cabezal.codigo} (${v.numero})`);
     }
     if (mudos.length) out.push({ id: `gps-sin-senal:${dia}:${mudos.join('-')}`, tipo: 'gps', nivel: 'critico', titulo: `${mudos.length} unidad(es) en ruta sin señal hace más de ${sinSenal} h`, detalle: `${mudos.join(', ')}. Llame al piloto.`, ruta: '/home/rastreo' });
+    out.push(...(await this.geocercas.avisos(ctx)));
     return out;
   }
 
