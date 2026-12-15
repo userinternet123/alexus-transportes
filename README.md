@@ -43,6 +43,7 @@ Entre con `admin` y la contraseña del seed (pide cambiarla). El API trae la cla
 | `mantenimiento` | Planes por km o fecha, órdenes de trabajo, servicios mayores, repuestos por marca, alertas | 2 |
 | `llantas` | Vida por posición, rotaciones, labrado, reencauches, costo por km por marca | 2 |
 | `incidentes` | Multas, accidentes, robos y daños: costo, seguro, descuento al piloto y alertas de pago | 2 |
+| `gps` | Rastreo: ubicación en vivo, recorrido con paradas y excesos de velocidad, unidades sin señal | 4 |
 | `finanzas` | Gastos de operación, costo por km, rentabilidad por viaje, cliente, ruta, cabezal y piloto | 1-2 |
 | `reportes` · `tablero` | Centro de reportes y tablero de gerencia | 0-3 |
 | `rrhh` · `multisede` · `sinmarca` | Planilla, varias sedes, marca blanca | |
@@ -76,6 +77,11 @@ Entre con `admin` y la contraseña del seed (pide cambiarla). El API trae la cla
     - **Scorecard de pilotos**: puntaje de 0 a 100 con puntualidad (30 %), rendimiento de combustible contra lo esperado del cabezal (25 %), seguridad (30 %: accidentes, multas e incidentes de los que fue responsable) e inspecciones pre viaje (15 %); si falta un dato su peso se reparte. Avisa licencias por vencer.
     - **Presupuesto de mantenimiento** (también en Taller): monto mensual para la flota y por cabezal (permiso `mantenimiento.presupuesto`), contra órdenes cerradas, llantas compradas y reencauches; sugerido con el promedio de los meses con gasto. La campana avisa al 90 % y al pasarlo.
   - Al actualizar: `npx prisma migrate deploy` y `npm run db:seed` (permiso nuevo).
+- **Fase 4: cumplimiento y control en ruta (en revisión):**
+  - **Horas de servicio y descanso** (Pilotos › Horas de servicio y descanso): por piloto, horas en las últimas 24 h y 7 días, jornada en curso (viajes seguidos sin el descanso mínimo entre ellos) y horas de descanso desde su última llegada; si puede salir ya, cuántas horas le quedan de jornada o en cuántas horas podrá salir. **Un viaje no inicia** si el piloto terminó una jornada completa sin descansar o pasó sus horas de la semana (`DESCANSO_INSUFICIENTE`, `HORAS_EXCEDIDAS`); un supervisor (permiso de liquidar) puede autorizarlo y queda en la bitácora. Parámetros `pilotos.max_horas_dia` (12), `pilotos.max_horas_semana` (60), `pilotos.descanso_min_horas` (8) y `pilotos.exigir_descanso`. Valide los límites con su asesor laboral.
+  - **Documentos al día** (Flota › Documentos al día): por cabezal y remolque, cada documento obligatorio vigente, por vencer, vencido o sin registrar, y el % de cumplimiento de la flota. Obligatorios en `cumplimiento.docs_cabezal` y `cumplimiento.docs_remolque`; anticipación en `flota.aviso_documentos_dias`. La campana avisa documentos y licencias vencidos o por vencer y pilotos pasados de horas.
+  - **Rastreo GPS** (Viajes › Rastreo GPS, módulo `gps`): dónde está cada cabezal (GPS o, si no tiene, el último reporte del piloto con ubicación), su viaje y hace cuánto se reportó; recorrido de hasta 7 días con km, velocidad máxima, **excesos de velocidad** y **paradas**, en un croquis con enlaces al mapa. Las posiciones entran por `POST /gps/posiciones` en lotes de hasta 500 (por id o placa del cabezal, sin duplicar), desde la integración con el proveedor de GPS o la app del piloto (permiso `gps.registrar`). La campana avisa excesos de las últimas 24 h y unidades en ruta sin señal. Parámetros `gps.velocidad_max` (80), `gps.parada_min` (20) y `gps.sin_senal_horas` (3).
+  - Al actualizar: `npx prisma migrate deploy` y `npm run db:seed` (permisos y parámetros nuevos). En Central, agregar el módulo `gps` al producto TRANSPORTES.
 
 ## Agregar un catálogo nuevo
 1. Modelo en `api/prisma/schema.prisma` con campo `activo` → `npx prisma migrate dev`.

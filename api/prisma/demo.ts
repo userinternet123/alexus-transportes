@@ -1,7 +1,7 @@
 /**
  * DATOS DE PRUEBA (ficticios): 5 cabezales, 5 pilotos, 2 remolques, clientes, rutas con sus condiciones,
  * tarifas, documentos, llantas, repuestos, viajes del último mes con anticipos, costos, cargas de combustible
- * (con rendimiento) y liquidación, órdenes de taller, llantas con labrado, incidentes y multas, horas extra, inspecciones y casos. Sirven para ver reportes y pantallas con números antes de tener registros reales.
+ * (con rendimiento) y liquidación, órdenes de taller, llantas con labrado, incidentes y multas, horas extra, inspecciones, casos, un viaje en ruta con rastreo GPS y un piloto sin completar su descanso. Sirven para ver reportes y pantallas con números antes de tener registros reales.
  *
  *   npm run db:demo          (requiere haber corrido npm run db:seed)
  *
@@ -197,6 +197,42 @@ async function main() {
     await prisma.cabezal.update({ where: { id: cabezales[c].id }, data: { odometro: D(odo) } });
   }
 
+  // Control en ruta: el C-02 va hoy hacia Puerto Quetzal con rastreo GPS (una parada en Escuintla y un exceso de
+  // velocidad en la autopista); Pedro (C-05) llegó hace 3 h de un viaje de 13 h: debe descansar antes de volver a salir.
+  const horaAtras = (h: number) => new Date(Date.now() - h * 3_600_000);
+  const c2 = await prisma.cabezal.findUniqueOrThrow({ where: { id: cabezales[1].id } });
+  const enRuta = await prisma.viaje.create({ data: {
+    numero: `V-${String(numero).padStart(6, '0')}`, sucursalId: sucursal.id, clienteId: clientes[0].id, rutaId: rutas[0].id, tarifaId: tarifas[0].id,
+    cabezalId: c2.id, remolqueId: remolques[0].id, pilotoId: pilotos[1].id, origen: rutas[0].origen, destino: rutas[0].destino, carga: 'Contenedor 40 pies',
+    fechaSalida: horaAtras(3), iniciadoEn: horaAtras(3), fechaCompromiso: horaAtras(-2), kmSalida: c2.odometro, montoCobrado: tarifas[0].monto, pagoPiloto: D(150),
+    estado: 'EN_RUTA', creadoPorId: admin.id,
+  } });
+  numero += 1;
+  // Trazo: Ciudad de Guatemala → Escuintla (70 min) · parada 30 min · Escuintla → Puerto Quetzal (70 min); un punto cada 2 min
+  const tramo = (a: [number, number], b: [number, number], k: number) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k] as [number, number];
+  const [gt, esc, pq]: [number, number][] = [[14.6349, -90.5069], [14.3009, -90.7858], [13.9300, -90.7850]];
+  const inicio = horaAtras(3).getTime();
+  const rastreo: Prisma.PosicionGpsCreateManyInput[] = [];
+  for (let m = 0; m <= 174; m += 2) {
+    const [lat, lng] = m <= 70 ? tramo(gt, esc, m / 70) : m <= 100 ? esc : tramo(esc, pq, (m - 100) / 70);
+    const velocidad = m > 70 && m <= 100 ? 0 : m >= 112 && m <= 124 ? 92 + (m % 6) : m > 100 ? 35 + (m % 5) : 40 + (m % 7);
+    rastreo.push({ cabezalId: c2.id, viajeId: enRuta.id, fecha: new Date(inicio + m * 60_000), latitud: D(lat.toFixed(6)), longitud: D(lng.toFixed(6)), velocidad: D(velocidad), motorEncendido: !(m > 74 && m < 98), odometro: D(Number(c2.odometro) + Math.round(m * 0.5)), fuente: 'GPS' });
+  }
+  // El C-01 está en el patio (con GPS, motor apagado)
+  for (let m = 60; m >= 0; m -= 15) rastreo.push({ cabezalId: cabezales[0].id, fecha: new Date(Date.now() - m * 60_000), latitud: D(14.5867), longitud: D(-90.5513), velocidad: D(0), motorEncendido: false, fuente: 'GPS' });
+  await prisma.posicionGps.createMany({ data: rastreo });
+  await prisma.eventoViaje.create({ data: { viajeId: enRuta.id, tipo: 'PARADA', texto: 'Combustible y almuerzo en Escuintla', latitud: D(esc[0]), longitud: D(esc[1]), ocurridoEn: new Date(inicio + 75 * 60_000), registradoPorId: admin.id } });
+
+  const c5d = await prisma.cabezal.findUniqueOrThrow({ where: { id: cabezales[4].id } });
+  await prisma.viaje.create({ data: {
+    numero: `V-${String(numero).padStart(6, '0')}`, sucursalId: sucursal.id, clienteId: clientes[1].id, rutaId: rutas[2].id, tarifaId: tarifas[2].id,
+    cabezalId: c5d.id, pilotoId: pilotos[4].id, origen: rutas[2].origen, destino: rutas[2].destino, carga: 'Cemento en sacos (28 t)',
+    fechaSalida: horaAtras(16), iniciadoEn: horaAtras(16), fechaLlegada: horaAtras(3), kmSalida: c5d.odometro, kmLlegada: D(Number(c5d.odometro) + 410), kmVacios: D(205),
+    montoCobrado: tarifas[2].monto, pagoPiloto: D(150), estado: 'FINALIZADO', creadoPorId: admin.id,
+  } });
+  numero += 1;
+  await prisma.cabezal.update({ where: { id: c5d.id }, data: { odometro: D(Number(c5d.odometro) + 410) } });
+
   // Inspecciones pre viaje de hoy: C-01 aprobada; C-05 con observaciones (extintor) y su caso abierto
   const aprobar = (cabezalId: number, remolqueId: number | null, fallas: Record<string, string> = {}) => PUNTOS.filter((p) => p.aplicaA === 'CABEZAL' || remolqueId).map((p) => ({ codigo: p.codigo, estado: fallas[p.codigo] ? 'FALLA' as const : 'OK' as const, critico: p.critico, nota: fallas[p.codigo] ?? null }));
   const c1 = await prisma.cabezal.findUniqueOrThrow({ where: { id: cabezales[0].id } });
@@ -300,7 +336,7 @@ async function main() {
     { sucursalId: sucursal.id, anio: anioP, mes: mesP, cabezalId: cabezales[0].id, monto: D(2500), notas: 'Solo el servicio de aceite', actualizadoPor: admin.id },
   ] });
 
-  console.log(`✔ Datos de prueba: ${cabezales.length} cabezales, ${pilotos.length} pilotos, ${remolques.length} remolques, ${clientes.length} clientes, ${rutas.length} rutas, ${numero - 1} viajes, 4 órdenes de taller, 2 cuentas por cobrar, 3 incidentes, 2 presupuestos de mantenimiento, 2 inspecciones y 2 casos${claveDemo ? ' · usuarios piloto1 a piloto5 para la app' : ' (sin usuarios de la app: defina DEMO_CLAVE_PILOTOS)'}.`);
+  console.log(`✔ Datos de prueba: ${cabezales.length} cabezales, ${pilotos.length} pilotos, ${remolques.length} remolques, ${clientes.length} clientes, ${rutas.length} rutas, ${numero - 1} viajes, 4 órdenes de taller, 2 cuentas por cobrar, 3 incidentes, 2 presupuestos de mantenimiento, 2 inspecciones, 2 casos y ${rastreo.length} posiciones GPS${claveDemo ? ' · usuarios piloto1 a piloto5 para la app' : ' (sin usuarios de la app: defina DEMO_CLAVE_PILOTOS)'}.`);
 }
 
 main()

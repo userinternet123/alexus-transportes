@@ -11,7 +11,10 @@ const PREFIJOS = [
   ['mantenimiento.', 'mantenimiento'],
   ['llantas.', 'llantas'],
   ['pilotos.', 'pilotos'],
+  ['incidentes.', 'incidentes'],
+  ['gps.', 'gps'],
   ['gastos.', 'finanzas'],
+  ['cobros.', 'finanzas'],
   ['finanzas.', 'finanzas'],
 ]
 

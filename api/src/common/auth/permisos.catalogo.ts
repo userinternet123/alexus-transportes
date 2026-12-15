@@ -103,6 +103,10 @@ export const PERMISOS: Record<string, { modulo: string; descripcion: string }> =
   'finanzas.depreciacion.editar': { modulo: 'Finanzas', descripcion: 'Editar reglas de depreciación' },
   'finanzas.depreciacion.eliminar': { modulo: 'Finanzas', descripcion: 'Desactivar reglas de depreciación' },
 
+  // Rastreo GPS
+  'gps.ver': { modulo: 'Rastreo GPS', descripcion: 'Ver la ubicación de las unidades, su recorrido y excesos de velocidad' },
+  'gps.registrar': { modulo: 'Rastreo GPS', descripcion: 'Enviar posiciones (proveedor de GPS o app del piloto)' },
+
   // Reportería
   'reportes.viajes': { modulo: 'Reportes', descripcion: 'Reportes de viajes e ingresos' },
   'reportes.flota': { modulo: 'Reportes', descripcion: 'Reportes de flota, combustible y llantas' },
@@ -136,12 +140,12 @@ export const ROLES_BASE: Record<string, { descripcion: string; permisos: string[
       'catalogos.ver', 'terceros.ver', 'terceros.crear', 'terceros.editar', 'tarifas.ver', 'flota.ver', 'pilotos.ver',
       'viajes.ver', 'viajes.crear', 'viajes.editar', 'viajes.costos', 'viajes.anticipos', 'viajes.reportar', 'viajes.cerrar', 'viajes.cotizar',
       'inspecciones.ver', 'inspecciones.registrar', 'casos.ver', 'casos.crear', 'combustible.ver', 'combustible.registrar', 'mantenimiento.ver', 'llantas.ver', 'reportes.viajes', 'reportes.flota',
-      'incidentes.ver', 'incidentes.registrar', 'incidentes.editar',
+      'incidentes.ver', 'incidentes.registrar', 'incidentes.editar', 'gps.ver',
     ],
   },
   PILOTO: {
     descripcion: 'Piloto: ve sus viajes, registra combustible y gastos del viaje desde el celular',
-    permisos: ['viajes.ver', 'viajes.costos', 'viajes.reportar', 'combustible.registrar', 'inspecciones.ver', 'inspecciones.registrar', 'casos.crear', 'flota.ver'],
+    permisos: ['viajes.ver', 'viajes.costos', 'viajes.reportar', 'combustible.registrar', 'inspecciones.ver', 'inspecciones.registrar', 'casos.crear', 'flota.ver', 'gps.registrar'],
   },
   TALLER: {
     descripcion: 'Taller: órdenes de trabajo, repuestos y llantas',

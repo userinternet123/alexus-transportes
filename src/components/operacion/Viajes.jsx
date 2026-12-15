@@ -71,13 +71,15 @@ export function ProgramarViaje({ inicial = {}, onListo, onCerrar }) {
 function Iniciar({ viaje, onListo, onCerrar, puedeAutorizar }) {
   const [km, setKm] = useState('')
   const [sinInspeccion, setSin] = useState(false)
+  const [sinDescanso, setSinDescanso] = useState(false)
   const [enviando, setEnviando] = useState(false)
-  const ir = async () => { setEnviando(true); const r = await enviar('post', `/viajes/${viaje.id}/iniciar`, { kmSalida: km || null, sinInspeccion }); setEnviando(false); if (r) {onListo()} }
+  const ir = async () => { setEnviando(true); const r = await enviar('post', `/viajes/${viaje.id}/iniciar`, { kmSalida: km || null, sinInspeccion, sinDescanso }); setEnviando(false); if (r) {onListo()} }
   return (
     <Modal abierto titulo={`Iniciar ${viaje.numero}`} onCerrar={onCerrar} ancho="max-w-md" pie={<Pie onCerrar={onCerrar} enviando={enviando} onAceptar={ir} texto="Sale a ruta" />}>
-      <p className="text-sm text-gray-600">Se exige la inspección pre viaje de las últimas 24 h del cabezal {viaje.cabezal}{viaje.remolque ? ` con el remolque ${viaje.remolque}` : ''}.</p>
+      <p className="text-sm text-gray-600">Se exige la inspección pre viaje de las últimas 24 h del cabezal {viaje.cabezal}{viaje.remolque ? ` con el remolque ${viaje.remolque}` : ''} y que el piloto haya descansado lo mínimo desde su último viaje.</p>
       <Campo etiqueta="Odómetro de salida (km)" id="kmSalida" className="mt-3 text-sm"><input type="number" min="0" step="0.1" value={km} onChange={(e) => setKm(e.target.value)} placeholder="Vacío = el último registrado del cabezal" className={`${ent} text-right`} /></Campo>
       {puedeAutorizar && <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={sinInspeccion} onChange={(e) => setSin(e.target.checked)} className="mt-1 accent-amber-600" /> Autorizo la salida sin inspección (queda en la bitácora)</label>}
+      {puedeAutorizar && <label className="mt-2 flex items-start gap-2 text-sm"><input type="checkbox" checked={sinDescanso} onChange={(e) => setSinDescanso(e.target.checked)} className="mt-1 accent-amber-600" /> Autorizo la salida aunque el piloto no haya completado su descanso (queda en la bitácora)</label>}
     </Modal>
   )
 }

@@ -582,6 +582,7 @@ model Cabezal {
   casos          Caso[]
   incidentes     Incidente[]
   presupuestos   PresupuestoMantenimiento[]
+  posiciones     PosicionGps[]
 
   @@map("cabezales")
 }
@@ -859,6 +860,7 @@ model Viaje {
   eventos      EventoViaje[]
   cuentaCobrar CuentaCobrar?      @relation(fields: [cuentaCobrarId], references: [id])
   incidentes   Incidente[]
+  posiciones   PosicionGps[]
 
   @@index([fechaSalida])
   @@index([cuentaCobrarId])
@@ -1787,4 +1789,36 @@ model PresupuestoMantenimiento {
 
   @@index([sucursalId, anio, mes])
   @@map("presupuestos_mantenimiento")
+}
+
+// ─────────────────────────────── RASTREO GPS ────────────────────────────────
+
+enum FuenteGps {
+  GPS // proveedor de rastreo satelital (integración)
+  APP // app del piloto
+  MANUAL
+}
+
+/// Posición de un cabezal: llega del proveedor de GPS (en lotes) o de la app del piloto. Base del mapa en vivo,
+/// el recorrido, los excesos de velocidad y las unidades sin señal.
+model PosicionGps {
+  id             Int       @id @default(autoincrement())
+  cabezalId      Int       @map("cabezal_id")
+  viajeId        Int?      @map("viaje_id") // viaje en ruta del cabezal a esa hora
+  fecha          DateTime // hora del equipo
+  latitud        Decimal   @db.Decimal(9, 6)
+  longitud       Decimal   @db.Decimal(9, 6)
+  velocidad      Decimal?  @db.Decimal(6, 1) // km/h
+  rumbo          Int? // grados
+  odometro       Decimal?  @db.Decimal(12, 1)
+  motorEncendido Boolean?  @map("motor_encendido")
+  fuente         FuenteGps @default(GPS)
+  recibidoEn     DateTime  @default(now()) @map("recibido_en")
+
+  cabezal Cabezal @relation(fields: [cabezalId], references: [id])
+  viaje   Viaje?  @relation(fields: [viajeId], references: [id], onDelete: SetNull)
+
+  @@unique([cabezalId, fecha])
+  @@index([fecha])
+  @@map("posiciones_gps")
 }

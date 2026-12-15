@@ -18,6 +18,8 @@ import Taller from '../components/operacion/Taller'
 import Incidentes from '../components/operacion/Incidentes'
 import Llantas from '../components/operacion/Llantas'
 import Planilla from '../components/rrhh/Planilla'
+import Cumplimiento from '../components/operacion/Cumplimiento'
+import Rastreo from '../components/operacion/Rastreo'
 import Viajes from '../components/operacion/Viajes'
 import Cotizador from '../components/operacion/Cotizador'
 import Combustible from '../components/operacion/Combustible'
@@ -52,6 +54,8 @@ function AppRouter() {
           <Route path="incidentes" element={<Incidentes />} />
           <Route path="llantas-control" element={<Llantas />} />
           <Route path="planilla" element={<Planilla />} />
+          <Route path="cumplimiento" element={<Cumplimiento />} />
+          <Route path="rastreo" element={<Rastreo />} />
 
           {/* Gerencia, finanzas y reportes */}
           <Route path="tablero" element={<Tablero />} />

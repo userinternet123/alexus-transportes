@@ -219,6 +219,7 @@ export const iniciarZ = z.object({
   fecha: zFechaHora.optional(),
   inspeccionId: zIdOpt,
   sinInspeccion: zBool, // quien tiene viajes.liquidar puede autorizar salir sin inspección (queda en bitácora)
+  sinDescanso: zBool, // ídem, salir aunque el piloto no haya descansado lo mínimo o pasó sus horas de la semana
 });
 
 export const finalizarZ = z.object({

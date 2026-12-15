@@ -37,6 +37,7 @@ export const MENU_ITEMS = {
       submenu: [
         pantalla('viajes', 'Viajes', 'viajes', 'viajes.ver'),
         pantalla('cotizador', 'Cotizador y cotizaciones', 'cotizador', 'viajes.cotizar'),
+        pantalla('rastreo', 'Rastreo GPS', 'rastreo', 'gps.ver'),
         catalogo('rutas', 'Rutas y sus condiciones', 'catalogos.ver'),
         catalogo('tarifas', 'Tarifas por cliente', 'tarifas.ver'),
       ],
@@ -48,6 +49,7 @@ export const MENU_ITEMS = {
         catalogo('remolques', 'Remolques', 'flota.ver'),
         catalogo('documentos-vehiculo', 'Documentos y seguros', 'flota.ver'),
         pantalla('inspecciones', 'Inspección pre viaje', 'inspecciones', 'inspecciones.ver'),
+        pantalla('cumplimiento', 'Documentos al día', 'cumplimiento?tab=documentos', 'flota.ver'),
       ],
     },
     {
@@ -90,6 +92,7 @@ export const MENU_ITEMS = {
       label: 'Pilotos', name: 'mod-pilotos', icon: Users, tag: 'pilotos.ver',
       submenu: [
         catalogo('pilotos', 'Pilotos y licencias', 'pilotos.ver'),
+        pantalla('horas-servicio', 'Horas de servicio y descanso', 'cumplimiento?tab=pilotos', 'pilotos.ver'),
       ],
     },
     {
