@@ -97,7 +97,11 @@ await paso('Datos de prueba disponibles', async () => {
   contexto.cabezal = contexto.candidatos[0];
   contexto.sinInspeccion = !inspeccionados.has(contexto.cabezal?.codigo);
   void hoy;
-  contexto.piloto = pilotos.find((p) => !enRuta.some((v) => v.pilotoId === p.id) && new Date(p.licenciaVence) > new Date());
+  // De preferencia un piloto que ya descansó; si ninguno, uno que no (se prueba el bloqueo y la autorización)
+  const servicio = new Map(ok(await http('GET', '/cumplimiento/pilotos')).data.pilotos.map((p) => [p.id, p]));
+  const posibles = pilotos.filter((p) => !enRuta.some((v) => v.pilotoId === p.id) && new Date(p.licenciaVence) > new Date());
+  contexto.piloto = posibles.find((p) => servicio.get(p.id)?.puedeSalir) ?? posibles[0];
+  contexto.descansando = !!contexto.piloto && !servicio.get(contexto.piloto.id)?.puedeSalir;
   contexto.cliente = clientes[0];
   contexto.ruta = rutas[0];
   contexto.remolque = remolques.find((r) => r.estado === 'ACTIVO' && !enRuta.some((v) => v.remolque === r.codigo));
@@ -128,7 +132,7 @@ await paso('Programar el viaje', async () => {
 
 const puntos = async (remolque) => ok(await http('GET', `/inspecciones/puntos?remolque=${remolque ? 'true' : 'false'}`)).data;
 
-await paso('No inicia sin inspección', async () => (contexto.sinInspeccion ? espera(await http('POST', `/viajes/${contexto.viaje.id}/iniciar`, {}), 'INSPECCION_REQUERIDA') : 'omitido: todos los cabezales libres tienen inspección de hoy'));
+await paso('No inicia sin inspección', async () => (contexto.sinInspeccion ? espera(await http('POST', `/viajes/${contexto.viaje.id}/iniciar`, { sinDescanso: contexto.descansando }), 'INSPECCION_REQUERIDA') : 'omitido: todos los cabezales libres tienen inspección de hoy'));
 
 await paso('Inspección con frenos en falla: rechazada, abre caso urgente y orden', async () => {
   const lista = await puntos(!!contexto.remolque);
@@ -141,7 +145,7 @@ await paso('Inspección con frenos en falla: rechazada, abre caso urgente y orde
   return `${r.data.ordenTrabajo} · casos ${r.data.casos.map((c) => `${c.numero} (${c.prioridad})`).join(', ')}`;
 });
 
-await paso('No inicia con la inspección rechazada', async () => espera(await http('POST', `/viajes/${contexto.viaje.id}/iniciar`, {}), 'INSPECCION_RECHAZADA'));
+await paso('No inicia con la inspección rechazada', async () => espera(await http('POST', `/viajes/${contexto.viaje.id}/iniciar`, { sinDescanso: contexto.descansando }), 'INSPECCION_RECHAZADA'));
 
 await paso('Caso: pasar a en proceso y resolver', async () => {
   const casos = ok(await http('GET', `/casos?cabezalId=${contexto.cabezal.id}&estado=ABIERTOS`)).data.casos;
@@ -157,7 +161,13 @@ await paso('Nueva inspección aprobada', async () => {
   if (r.data.resultado !== 'APROBADA') throw new Error(r.data.resultado);
 });
 
-await paso('Iniciar el viaje', async () => {
+await paso('Iniciar el viaje (con el descanso del piloto)', async () => {
+  if (contexto.descansando) {
+    const e = await http('POST', `/viajes/${contexto.viaje.id}/iniciar`, {});
+    if (!['DESCANSO_INSUFICIENTE', 'HORAS_EXCEDIDAS'].includes(e.json.codigo)) throw new Error(`debía bloquear por descanso: ${e.json.codigo} ${e.json.message}`);
+    const r = ok(await http('POST', `/viajes/${contexto.viaje.id}/iniciar`, { sinDescanso: true }));
+    return `bloqueado por descanso y luego autorizado: ${r.message} · ${r.data.avisos.join(' · ')}`;
+  }
   const r = ok(await http('POST', `/viajes/${contexto.viaje.id}/iniciar`, {}));
   return r.message;
 });
@@ -233,6 +243,15 @@ await paso('Guardar una cotización y convertirla en viaje', async () => {
   return `${c.numero} → ${v.numero} (cancelado)`;
 });
 
+await paso('No sale un piloto que terminó su jornada sin descansar', async () => {
+  const p = ok(await http('GET', '/cumplimiento/pilotos')).data.pilotos.find((x) => x.servicio === 'DESCANSANDO');
+  if (!p) return 'omitido: ningún piloto está descansando ahora';
+  const v = ok(await http('POST', '/viajes', { clienteId: contexto.cliente.id, rutaId: contexto.ruta.id, cabezalId: contexto.cabezal.id, pilotoId: p.id, fechaSalida: new Date().toISOString(), carga: 'Prueba de humo: descanso', montoCobrado: 1000 })).data;
+  const msg = espera(await http('POST', `/viajes/${v.id}/iniciar`, { sinInspeccion: true }), 'DESCANSO_INSUFICIENTE');
+  ok(await http('POST', `/viajes/${v.id}/cancelar`, { motivo: 'Prueba de humo: descanso' }));
+  return `${p.nombre}: ${msg}`;
+});
+
 await paso('Ranking de rentabilidad', async () => {
   const r = ok(await http('GET', '/viajes/rentabilidad')).data;
   return `${r.porCliente.length} clientes, ${r.porRuta.length} rutas, ${r.viajes.length} viajes`;
@@ -255,7 +274,7 @@ await paso('Cuentas por cobrar: facturar un viaje, abonar, antigüedad y recorda
   if (!sin.length) return 'sin viajes por facturar (se omite)';
   const g = sin[0];
   const v = g.viajes[0];
-  const hoy = new Date().toISOString().slice(0, 10);
+  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guatemala' }).format(new Date()); // día de Guatemala (el API rechaza fechas futuras)
   const c = ok(await http('POST', '/cobros', { clienteId: g.clienteId, viajeIds: [v.id], fechaEmision: hoy, diasCredito: 30 })).data;
   const repetido = await http('POST', '/cobros', { clienteId: g.clienteId, viajeIds: [v.id], fechaEmision: hoy });
   if (repetido.status !== 409) throw new Error('Se pudo facturar dos veces el mismo viaje');
@@ -321,6 +340,126 @@ await paso('Llantas: mapa de la unidad, reglas de montaje y rendimiento por marc
   }
   const r = ok(await http('GET', '/gestion-llantas/rendimiento')).data;
   return `${c.codigo}: ${m.posiciones.filter((p) => p.llanta).length}/${esperadas} posiciones con llanta · ${r.length} marca(s)/medida(s) en rendimiento`;
+});
+
+await paso('Planilla con horas extra, pago por viajes y descuentos por incidentes', async () => {
+  const hoy = new Date();
+  const p = ok(await http('POST', '/rrhh/planillas/generar', { anio: hoy.getUTCFullYear(), mes: hoy.getUTCMonth() + 1, tipo: 'MENSUAL' })).data;
+  const d = ok(await http('GET', `/rrhh/planillas/${p.id}`)).data;
+  const extra = d.detalles.reduce((a, x) => a + Number(x.horasExtraMonto), 0);
+  const desc = d.descuentos.reduce((a, x) => a + Number(x.monto), 0);
+  if (!d.detalles.length) throw new Error('La planilla salió vacía');
+  return `${d.periodo}: ${d.detalles.length} empleados · horas extra Q${extra.toFixed(2)} · descuentos por incidentes Q${desc.toFixed(2)} · líquido Q${Number(d.totalLiquido).toFixed(2)}`;
+});
+
+await paso('Gerencia: costo total por cabezal y rentabilidad', async () => {
+  const d = ok(await http('GET', '/gerencia/unidades')).data;
+  if (!d.unidades.length) throw new Error('sin cabezales');
+  const f = d.flota;
+  const suma = d.unidades.reduce((a, u) => a + Number(u.costoTotal), 0);
+  if (Math.abs(suma - Number(f.costoTotal)) > 0.05) throw new Error(`la flota (${f.costoTotal}) no cuadra con la suma de cabezales (${suma.toFixed(2)})`);
+  const partes = Object.values(d.unidades[0].partidas).reduce((a, x) => a + Number(x), 0);
+  if (Math.abs(partes - Number(d.unidades[0].costoTotal)) > 0.05) throw new Error('las partidas no suman el costo total');
+  espera(await http('GET', '/gerencia/unidades?desde=2026-02-10&hasta=2026-02-01'), 'PERIODO_INVALIDO');
+  return `${d.desde} a ${d.hasta} · ${d.unidades.length} cabezales · costo Q${Number(f.costoTotal).toFixed(2)} · ingresos Q${Number(f.ingresos).toFixed(2)} · Q${f.costoKm ?? '—'}/km · margen ${f.margen ?? '—'} %`;
+});
+
+await paso('Gerencia: scorecard de pilotos y tablero', async () => {
+  const s = ok(await http('GET', '/gerencia/pilotos')).data;
+  const con = s.pilotos.filter((p) => p.puntaje != null);
+  if (con.some((p) => p.puntaje < 0 || p.puntaje > 100)) throw new Error('puntaje fuera de 0 a 100');
+  const t = ok(await http('GET', '/gerencia/tablero')).data;
+  if (!t.tendencia.length) throw new Error('sin tendencia');
+  return `${con.length} pilotos con puntaje (mejor ${con[0]?.piloto.nombre ?? '—'}: ${con[0]?.puntaje ?? '—'}) · utilización ${t.kpis.utilizacion ?? '—'} % · a tiempo ${t.kpis.aTiempoPct ?? '—'} % · ${t.tendencia.length} meses de tendencia`;
+});
+
+await paso('Presupuesto de mantenimiento: definir, comparar con lo gastado y avisar', async () => {
+  const p0 = ok(await http('GET', '/gerencia/presupuesto')).data;
+  const cab = p0.cabezales[p0.cabezales.length - 1].cabezal;
+  espera(await http('PUT', '/gerencia/presupuesto', { anio: p0.anio, mes: p0.mes, monto: -5 }), 'VALIDACION');
+  const antes = p0.cabezales.find((x) => x.cabezal.id === cab.id);
+  // Un presupuesto mínimo para que quede pasado (si ya hay gasto) y luego se restaura
+  const p1 = ok(await http('PUT', '/gerencia/presupuesto', { anio: p0.anio, mes: p0.mes, cabezalId: cab.id, monto: 1 })).data;
+  const f1 = p1.cabezales.find((x) => x.cabezal.id === cab.id);
+  if (Number(f1.presupuesto) !== 1) throw new Error('no guardó el presupuesto');
+  ok(await http('PUT', '/gerencia/presupuesto', { anio: p0.anio, mes: p0.mes, cabezalId: cab.id, monto: antes.presupuesto ?? 0 }));
+  return `${p0.periodo} · flota: ${p0.flota.estado}${p0.flota.usado != null ? ` (${p0.flota.usado} %)` : ''} · gastado Q${Number(p0.flota.gastado.total).toFixed(2)} · sugerido Q${p0.flota.sugerido ?? '—'} · ${cab.codigo} con Q1: ${f1.estado}`;
+});
+
+await paso('Cumplimiento: documentos de las unidades y horas de los pilotos', async () => {
+  const d = ok(await http('GET', '/cumplimiento/documentos')).data;
+  if (!d.unidades.length) throw new Error('sin unidades');
+  if (d.resumen.cumplimiento < 0 || d.resumen.cumplimiento > 100) throw new Error('cumplimiento fuera de 0 a 100');
+  const p = ok(await http('GET', '/cumplimiento/pilotos')).data;
+  const r = p.resumen;
+  return `documentos ${d.resumen.cumplimiento} % al día (${d.resumen.vencidos} vencidos, ${d.resumen.porVencer} por vencer, ${d.resumen.faltan} faltan) · pilotos: ${r.disponibles} disponibles, ${r.enRuta} en ruta, ${r.descansando} descansando, ${r.excedidos} pasados de horas`;
+});
+
+await paso('Rastreo GPS: lote de posiciones, última ubicación y recorrido con exceso', async () => {
+  const placa = contexto.cabezal.placa;
+  const t0 = Date.now() - 30 * 60_000;
+  const posiciones = [0, 5, 10, 15, 20, 25].map((m, i) => ({ placa, fecha: new Date(t0 + m * 60_000).toISOString(), latitud: 14.6 - i * 0.03, longitud: -90.55, velocidad: i === 3 ? 105 : 60 }));
+  espera(await http('POST', '/gps/posiciones', { posiciones: [{ placa: 'NO-EXISTE', fecha: new Date().toISOString(), latitud: 14.6, longitud: -90.5 }] }), 'CABEZAL_DESCONOCIDO');
+  const a = ok(await http('POST', '/gps/posiciones', { posiciones })).data;
+  const b = ok(await http('POST', '/gps/posiciones', { posiciones })).data;
+  if (a.nuevas !== 6 || b.repetidas !== 6) throw new Error(`esperaba 6 nuevas y luego 6 repetidas: ${JSON.stringify([a, b])}`);
+  const u = ok(await http('GET', '/gps/ultimas')).data;
+  const mia = u.unidades.find((x) => x.cabezalId === contexto.cabezal.id);
+  if (!mia?.posicion) throw new Error('sin última posición');
+  const q = new URLSearchParams({ cabezalId: contexto.cabezal.id, desde: new Date(t0 - 60_000).toISOString(), hasta: new Date().toISOString() });
+  const r = ok(await http('GET', `/gps/recorrido?${q}`)).data;
+  if (r.resumen.km <= 0 || r.resumen.excesos < 1) throw new Error(`recorrido sin km o sin el exceso: ${JSON.stringify(r.resumen)}`);
+  return `${u.resumen.unidades} unidades, ${u.resumen.conGps} con GPS, ${u.resumen.enRuta} en ruta · recorrido ${r.resumen.km} km, máx ${r.resumen.velocidadMaxima} km/h, ${r.resumen.excesos} exceso(s)`;
+});
+
+await paso('Integración GPS: proveedor Traccar con token, IMEI del cabezal y posición entrante', async () => {
+  const imei = `35630704${String(Date.now()).slice(-7)}`;
+  const nueva = ok(await http('POST', '/gps/integraciones', { nombre: 'Prueba Traccar', formato: 'TRACCAR' })).data;
+  ok(await http('PUT', '/gps/identificadores', { cabezales: [{ cabezalId: contexto.cabezal.id, gpsId: imei }] }));
+  const fecha = new Date(Date.now() - 60_000).toISOString();
+  const cuerpo = { position: { latitude: 14.55, longitude: -90.6, speed: 40, course: 180, fixTime: fecha, attributes: { ignition: true } }, device: { name: 'X', uniqueId: imei } };
+  const pr = ok(await http('POST', '/gps/integraciones/probar', { formato: 'TRACCAR', cuerpo })).data;
+  if (pr.leidas !== 1 || pr.sinUnidad.length !== 0) throw new Error(`la prueba no ligó el IMEI: ${JSON.stringify(pr)}`);
+  const sinToken = await fetch(`${o.api}${nueva.ruta}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
+  if (sinToken.status !== 401) throw new Error(`sin token debía ser 401 y fue ${sinToken.status}`);
+  const r = await fetch(`${o.api}${nueva.ruta}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-token': nueva.token }, body: JSON.stringify(cuerpo) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status >= 300) throw new Error(`entrada ${r.status} ${JSON.stringify(j)}`);
+  const u = ok(await http('GET', '/gps/ultimas')).data.unidades.find((x) => x.cabezalId === contexto.cabezal.id);
+  if (u?.posicion?.fecha !== fecha && new Date(u?.posicion?.fecha).getTime() < new Date(fecha).getTime()) throw new Error('la última posición no es la del proveedor');
+  const l = ok(await http('GET', '/gps/integraciones')).data.integraciones.find((x) => x.id === nueva.id);
+  ok(await http('PUT', `/gps/integraciones/${nueva.id}`, { activo: false }));
+  const pausada = await fetch(`${o.api}${nueva.ruta}?token=${nueva.token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
+  return `integración #${nueva.id} · entrada ${r.status} (${JSON.stringify(j.data ?? j)}) · recibidas ${l.recibidas} · pausada responde ${pausada.status}`;
+});
+
+await paso('Geocercas: visita con entrada y salida y estadía por encima del tiempo libre', async () => {
+  const cab = contexto.cabezal;
+  // Un lugar distinto en cada corrida (la prueba se puede repetir sobre la misma base)
+  const centro = { lat: Number((14.1 + Math.random() * 0.6).toFixed(6)), lng: Number((-91.4 + Math.random() * 0.6).toFixed(6)) };
+  const g = ok(await http('POST', '/gps/geocercas', { nombre: 'Bodega de prueba', tipo: 'CLIENTE', latitud: centro.lat, longitud: centro.lng, radioM: 300 })).data;
+  espera(await http('POST', '/gps/geocercas', { nombre: 'Mal', tipo: 'CLIENTE', latitud: 14.2, longitud: -90.9, radioM: 10 }), 'VALIDACION');
+  // Llega, espera 4 h 10 min y sale (posiciones de hace 6 h)
+  const t0 = Date.now() - 6 * 3_600_000;
+  try {
+  const pts = [[-10, 0.02], ...Array.from({ length: 26 }, (_, i) => [i * 10, 0]), [260, 0.02]].map(([m, d]) => ({ cabezalId: cab.id, fecha: new Date(t0 + m * 60_000).toISOString(), latitud: centro.lat + d, longitud: centro.lng }));
+  ok(await http('POST', '/gps/posiciones', { posiciones: pts }));
+  const q = new URLSearchParams({ desde: new Date(t0 - 3_600_000).toISOString(), hasta: new Date().toISOString(), geocercaId: g.id });
+  const v = ok(await http('GET', `/gps/geocercas/visitas?${q}`)).data;
+  const vis = v.visitas[0];
+  if (v.visitas.length !== 1 || vis.minutos !== 260 || vis.adentro) throw new Error(`esperaba 1 visita de 260 min: ${JSON.stringify(v.visitas)}`);
+  if (vis.estadiaMin !== 260 - v.libreHoras * 60) throw new Error(`estadía mal calculada: ${vis.estadiaMin}`);
+  const l = ok(await http('GET', '/gps/geocercas')).data;
+  return `${l.length} geocercas · visita ${vis.cabezal} ${vis.minutos} min · estadía ${vis.estadiaMin} min (libres ${v.libreHoras} h)`;
+  } finally {
+    await http('PUT', `/gps/geocercas/${g.id}`, { activo: false });
+  }
+});
+
+await paso('Avisos en la campana (mantenimiento, llantas, multas, presupuesto, documentos, GPS)', async () => {
+  const n = ok(await http('GET', '/notificaciones')).data;
+  const tipos = [...new Set(n.map((x) => x.tipo))];
+  return `${n.length} avisos · ${tipos.join(', ')}`;
 });
 
 console.log(fallos ? rojo(`\n${fallos} paso(s) fallaron`) : verde('\nTodo en orden'));

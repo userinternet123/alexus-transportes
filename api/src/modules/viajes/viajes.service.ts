@@ -20,6 +20,7 @@ import { NotificacionesService } from '../notificaciones/notificaciones.service'
 import { VIGENCIA_HORAS } from '../inspecciones/inspecciones.logica';
 import { CostoKmService } from './costo-km.service';
 import { CasosService } from '../casos/casos.service';
+import { limitesServicio, revisarDescanso } from '../cumplimiento/cumplimiento.service';
 import { CargasLaboralesService, factorIncluido } from '../../common/costos/cargas-laborales';
 import {
   admiteCostos, anticipoZ, cancelarZ, costoZ, elegirTarifa, Estado, ETIQUETA_ESTADO, filtroRentabilidadZ, filtroViajesZ,
@@ -283,7 +284,7 @@ export class ViajesService {
 
   async iniciar(ctx: Ctx, id: number, body: unknown) {
     const d = validar(iniciarZ, body ?? {});
-    const exigir = await this.parametros.booleano('viajes.exigir_inspeccion');
+    const [exigir, limites] = await Promise.all([this.parametros.booleano('viajes.exigir_inspeccion'), limitesServicio(this.parametros)]);
     const r = await this.prisma.enTransaccion(async (tx) => {
       await this.bloquear(tx, id);
       const v = await this.cargar(ctx, id, tx);
@@ -293,6 +294,19 @@ export class ViajesService {
 
       const ocupado = await tx.viaje.findFirst({ where: { id: { not: id }, estado: 'EN_RUTA', OR: [{ cabezalId: v.cabezalId }, { pilotoId: v.pilotoId }, ...(v.remolqueId ? [{ remolqueId: v.remolqueId }] : [])] }, select: { numero: true, cabezalId: true, pilotoId: true } });
       if (ocupado) throw reglaNegocio('RECURSO_EN_RUTA', `${ocupado.cabezalId === v.cabezalId ? 'El cabezal' : ocupado.pilotoId === v.pilotoId ? 'El piloto' : 'El remolque'} sigue en el viaje ${ocupado.numero}: finalícelo primero`);
+
+      // Horas de servicio y descanso del piloto (fatiga): bloquea si no descansó lo mínimo o ya pasó sus horas de la semana
+      const { bloqueo: fatiga, aviso: jornada } = await revisarDescanso(tx, v.pilotoId, fecha, id, limites);
+      if (jornada) avisos.push(jornada);
+      let sinDescanso = false;
+      if (fatiga) {
+        if (limites.exigir) {
+          if (!d.sinDescanso) throw reglaNegocio(fatiga.estado === 'EXCEDIDO' ? 'HORAS_EXCEDIDAS' : 'DESCANSO_INSUFICIENTE', `El piloto ${fatiga.motivo}${fatiga.disponibleEnHoras ? `: podrá salir en ${fatiga.disponibleEnHoras} h` : ''}`);
+          if (!tienePermiso(ctx.usuario, 'viajes.liquidar')) throw prohibido('Solo un supervisor (permiso de liquidar viajes) puede autorizar la salida sin el descanso del piloto');
+          sinDescanso = true;
+          avisos.push(`Salió sin el descanso mínimo del piloto (autorizado): ${fatiga.motivo}`);
+        } else avisos.push(`Ojo: el piloto ${fatiga.motivo}`);
+      }
 
       const kmSalida = d.kmSalida != null ? D(d.kmSalida) : D(cabezal.odometro);
       if (kmSalida.lt(D(cabezal.odometro))) throw reglaNegocio('ODOMETRO_MENOR', `El odómetro de salida (${kmSalida.toFixed(1)}) es menor que el último registrado del cabezal ${cabezal.codigo} (${D(cabezal.odometro).toFixed(1)} km)`);
@@ -316,7 +330,7 @@ export class ViajesService {
 
       await tx.viaje.update({ where: { id }, data: { estado: 'EN_RUTA', kmSalida, iniciadoEn: fecha } });
       if (kmSalida.gt(D(cabezal.odometro))) await tx.cabezal.update({ where: { id: cabezal.id }, data: { odometro: kmSalida } });
-      await this.audit.registrar(ctx, { accion: 'INICIAR', entidad: 'Viaje', entidadId: id, antes: { estado: v.estado }, despues: { estado: 'EN_RUTA', kmSalida, inspeccionId, sinInspeccion: !inspeccionId } }, tx);
+      await this.audit.registrar(ctx, { accion: 'INICIAR', entidad: 'Viaje', entidadId: id, antes: { estado: v.estado }, despues: { estado: 'EN_RUTA', kmSalida, inspeccionId, sinInspeccion: !inspeccionId, ...(sinDescanso ? { sinDescanso } : {}) } }, tx);
       return { numero: v.numero, avisos };
     });
     return { data: { avisos: r.avisos }, message: `Viaje ${r.numero} en ruta` };

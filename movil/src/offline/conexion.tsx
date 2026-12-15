@@ -5,7 +5,10 @@ import { AppState } from 'react-native'
 import { almacen, api } from '../api'
 import { useSesion } from '../sesion'
 import { almacenCola, guardarCache, leerCache, leerFoto, borrarFotos, limpiar } from './almacen'
-import { procesarCola, type MiDia, type Pendiente, type PuntoInspeccion, type Transporte } from './logica'
+import { ajustarRastreo, enviarPendientes, resumenRastreo } from '../rastreo/rastreo'
+import { procesarCola, viajeActual, type MiDia, type Pendiente, type PuntoInspeccion, type Transporte } from './logica'
+
+export type ResumenRastreo = Awaited<ReturnType<typeof resumenRastreo>>
 
 const CADA = 45_000
 
@@ -39,6 +42,8 @@ interface Conexion {
   miDiaActualizado: number | null
   /** Lista de revisión de la inspección (se guarda para hacerla sin señal) */
   puntos: PuntoInspeccion[]
+  /** Recorrido del viaje en ruta: modo y puntos que esperan señal */
+  rastreo: ResumenRastreo
   /** Cambia cada vez que la cola o «mi día» cambian: las pantallas lo usan para refrescarse */
   version: number
   sincronizar: () => Promise<void>
@@ -58,6 +63,7 @@ export function ProveedorConexion({ children }: { children: ReactNode }) {
   const [puntos, setPuntos] = useState<PuntoInspeccion[]>([])
   const [sincronizando, setSincronizando] = useState(false)
   const [version, setVersion] = useState(0)
+  const [rastreo, setRastreo] = useState<ResumenRastreo>(null)
   const ocupado = useRef(false)
   const claveDia = sucursalId ? `midia:${sucursalId}` : null
 
@@ -66,6 +72,7 @@ export function ProveedorConexion({ children }: { children: ReactNode }) {
     setCola(await almacenCola(sucursalId, perfil.id).listar())
     if (claveDia) setMiDia(await leerCache<MiDia>(claveDia))
     setPuntos((await leerCache<PuntoInspeccion[]>('puntos'))?.valor ?? [])
+    setRastreo(await resumenRastreo().catch(() => null))
     setVersion((v) => v + 1)
   }, [perfil, sucursalId, claveDia])
 
@@ -82,6 +89,9 @@ export function ProveedorConexion({ children }: { children: ReactNode }) {
       await borrarFotos(r.enviados.flatMap((p) => p.fotos.map((f) => f.clave)))
       const { data } = await api.get('/viajes/mi-dia', { headers: { 'X-Sucursal-Id': String(sucursalId) } })
       if (claveDia) await guardarCache(claveDia, data.data)
+      // Recorrido: se registra mientras haya un viaje en ruta y se manda lo que esperaba señal
+      await ajustarRastreo(viajeActual(data.data as MiDia)).catch(() => {})
+      await enviarPendientes().catch(() => {})
       await api.get('/inspecciones/puntos', { params: { remolque: 'true' } }).then((x) => guardarCache('puntos', x.data.data)).catch(() => {})
       await limpiar(sucursalId, perfil.id)
     } catch {
@@ -96,9 +106,12 @@ export function ProveedorConexion({ children }: { children: ReactNode }) {
   const encolar = useCallback(async (p: Pendiente) => {
     if (!perfil || !sucursalId) throw new Error('Sin sesión')
     await almacenCola(sucursalId, perfil.id).guardar(p)
+    // «Salí» sin señal: el recorrido empieza ya, sin esperar a que el servidor confirme la salida
+    const v = miDia?.valor.viajes.find((x) => x.id === p.viajeId)
+    if (p.tipo === 'evento' && p.carga.tipo === 'SALIDA' && v) await ajustarRastreo({ ...v, estado: 'EN_RUTA' }).catch(() => {})
     await recargarLocal()
     sincronizar()
-  }, [perfil, sucursalId, recargarLocal, sincronizar])
+  }, [perfil, sucursalId, recargarLocal, sincronizar, miDia])
 
   const guardar = useCallback(async (p: Pendiente) => {
     if (!perfil || !sucursalId) return
@@ -130,7 +143,7 @@ export function ProveedorConexion({ children }: { children: ReactNode }) {
     enLinea, cola, sincronizando, version, sincronizar, encolar, guardar, descartar,
     pendientes: cola.filter((p) => p.estado === 'pendiente').length,
     rechazadas: cola.filter((p) => p.estado === 'rechazada').length,
-    miDia: miDia?.valor ?? null, miDiaActualizado: miDia?.actualizado ?? null, puntos,
+    miDia: miDia?.valor ?? null, miDiaActualizado: miDia?.actualizado ?? null, puntos, rastreo,
   }
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>
 }

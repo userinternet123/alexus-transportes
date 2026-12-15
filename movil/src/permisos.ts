@@ -2,7 +2,8 @@
 const PREFIJOS: [string, string][] = [
   ['reportes.tablero', 'tablero'], ['reportes.', 'reportes'], ['rrhh.', 'rrhh'], ['sucursales.todas', 'multisede'],
   ['viajes.', 'viajes'], ['tarifas.', 'viajes'], ['combustible.', 'combustible'], ['mantenimiento.', 'mantenimiento'],
-  ['llantas.', 'llantas'], ['pilotos.', 'pilotos'], ['gastos.', 'finanzas'], ['finanzas.', 'finanzas'],
+  ['llantas.', 'llantas'], ['pilotos.', 'pilotos'], ['incidentes.', 'incidentes'], ['gps.', 'gps'],
+  ['gastos.', 'finanzas'], ['cobros.', 'finanzas'], ['finanzas.', 'finanzas'],
 ]
 const moduloDe = (p: string) => PREFIJOS.find(([x]) => p === x || p.startsWith(x))?.[1] ?? null
 

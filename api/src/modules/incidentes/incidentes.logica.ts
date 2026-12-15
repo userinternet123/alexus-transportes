@@ -41,6 +41,8 @@ const campos = {
   pagadaEn: zFecha.optional().nullable(), pagadaPor: z.enum(['EMPRESA', 'PILOTO']).optional().nullable(),
   costoDanos: monto, aseguradora: texto(80), numeroReclamo: texto(60), deducible: monto,
   estadoReclamo: z.enum(RECLAMOS).default('NO_APLICA'), montoRecuperado: monto, descuentoPiloto: monto,
+  /** En cuántas planillas se descuenta al piloto (con el tope de incidentes.max_cuota_piloto). */
+  cuotasDescuento: zNum(z.number().int().min(1, 'Al menos una cuota').max(24, 'Máximo 24 cuotas').optional()),
 };
 
 /** Reglas que cruzan campos (se aplican al crear y, sobre el incidente completo, al editar). */
@@ -61,10 +63,14 @@ export const crearIncidenteZ = z.object({
   casoId: zIdOpt,
   /** Multa de un viaje: NO = solo aquí; YA_REGISTRADA = ya es un gasto del viaje; CARGAR = crearla como gasto del viaje. */
   enViaje: z.enum(['NO', 'YA_REGISTRADA', 'CARGAR']).default('NO'),
+  /** Abre la orden de taller de la reparación (accidente o daño a la unidad) y la liga al incidente. */
+  abrirOrden: z.boolean().default(false),
+  ponerEnTaller: z.boolean().default(false),
   evidencias: evidenciasZ,
 }).superRefine((d, c) => {
   // Las reglas que cruzan campos se revisan en el servicio, después de completar unidad y piloto desde el viaje o el caso
   if (d.tipo === 'MULTA' && !(Number(d.montoMulta ?? 0) > 0)) c.addIssue({ code: 'custom', message: 'Una multa necesita su monto', path: ['montoMulta'] });
+  if (d.abrirOrden && d.ordenTrabajoId) c.addIssue({ code: 'custom', message: 'Ya indicó una orden de taller', path: ['abrirOrden'] });
   if (d.enViaje !== 'NO' && (!d.viajeId || !(Number(d.montoMulta) > 0))) c.addIssue({ code: 'custom', message: 'Para ligar la multa al viaje indique el viaje y el monto', path: ['enViaje'] });
 });
 
@@ -149,4 +155,26 @@ export function indicadores(filas: FilaIndicador[]) {
     porTipo: agrupar((f) => f.tipo, (f) => NOMBRE_TIPO[f.tipo as keyof typeof NOMBRE_TIPO] ?? f.tipo),
     porAutoridad: agrupar((f) => (Number(f.montoMulta ?? 0) > 0 ? (f.autoridad?.trim() || 'Sin autoridad') : null), (f) => f.autoridad?.trim() || 'Sin autoridad'),
   };
+}
+
+export interface PendientePiloto { incidenteId: number; descuento: Num; cuotas: number; descontado: Num; reservado: Num }
+
+/**
+ * Cuotas a descontar al piloto en una planilla: cada incidente aporta su cuota (descuento ÷ cuotas) sin pasar de lo
+ * pendiente (lo ya descontado y lo reservado en otra planilla en borrador); los más antiguos primero, hasta el tope.
+ */
+export function repartirDescuentos(pendientes: PendientePiloto[], tope: Num): { incidenteId: number; monto: Decimal }[] {
+  let disponible = D(tope);
+  const salida: { incidenteId: number; monto: Decimal }[] = [];
+  for (const p of [...pendientes].sort((a, b) => a.incidenteId - b.incidenteId)) {
+    if (disponible.lte(0)) break;
+    const pendiente = D(p.descuento).minus(D(p.descontado)).minus(D(p.reservado));
+    if (pendiente.lte(0)) continue;
+    const cuota = r2(D(p.descuento).div(Math.max(1, p.cuotas)));
+    const monto = r2(Decimal.min(pendiente, cuota, disponible));
+    if (monto.lte(0)) continue;
+    salida.push({ incidenteId: p.incidenteId, monto });
+    disponible = disponible.minus(monto);
+  }
+  return salida;
 }

@@ -13,9 +13,13 @@ import Gastos from '../components/finanzas/Gastos'
 import Rentabilidad from '../components/finanzas/Rentabilidad'
 import Depreciacion from '../components/finanzas/Depreciacion'
 import Cobros from '../components/finanzas/Cobros'
+import Tablero from '../components/finanzas/Tablero'
 import Taller from '../components/operacion/Taller'
 import Incidentes from '../components/operacion/Incidentes'
 import Llantas from '../components/operacion/Llantas'
+import Planilla from '../components/rrhh/Planilla'
+import Cumplimiento from '../components/operacion/Cumplimiento'
+import Rastreo from '../components/operacion/Rastreo'
 import Viajes from '../components/operacion/Viajes'
 import Cotizador from '../components/operacion/Cotizador'
 import Combustible from '../components/operacion/Combustible'
@@ -49,8 +53,12 @@ function AppRouter() {
           <Route path="taller" element={<Taller />} />
           <Route path="incidentes" element={<Incidentes />} />
           <Route path="llantas-control" element={<Llantas />} />
+          <Route path="planilla" element={<Planilla />} />
+          <Route path="cumplimiento" element={<Cumplimiento />} />
+          <Route path="rastreo" element={<Rastreo />} />
 
-          {/* Finanzas y reportes */}
+          {/* Gerencia, finanzas y reportes */}
+          <Route path="tablero" element={<Tablero />} />
           <Route path="rentabilidad" element={<Rentabilidad />} />
           <Route path="depreciacion" element={<Depreciacion />} />
           <Route path="cobros" element={<Cobros />} />

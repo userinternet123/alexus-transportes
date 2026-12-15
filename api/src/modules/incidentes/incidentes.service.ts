@@ -14,6 +14,7 @@ import { hoyGuatemala } from '../../common/fecha';
 import { D, Decimal, r2, suma } from '../../common/money';
 import { ParametrosService } from '../../common/parametros/parametros.service';
 import { validar } from '../../common/pipes/zod';
+import { TallerService } from '../taller/taller.service';
 import { PrismaService, Tx } from '../../common/prisma/prisma.service';
 import { admiteCostos, siguienteNumero } from '../viajes/viajes.logica';
 import {
@@ -34,7 +35,7 @@ type ConRelaciones = Awaited<ReturnType<IncidentesService['cargarCompleto']>>;
 
 @Injectable()
 export class IncidentesService {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly parametros: ParametrosService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly parametros: ParametrosService, private readonly taller: TallerService) {}
 
   private sucursal(ctx: Ctx) {
     if (!ctx.sucursalId) throw reglaNegocio('SUCURSAL_REQUERIDA', 'Elija la sede de trabajo');
@@ -63,7 +64,7 @@ export class IncidentesService {
       ordenTrabajo: i.ordenTrabajo, costoViaje: i.costoViaje,
       multa: { autoridad: i.autoridad, boleta: i.boleta, monto: i.montoMulta, fechaLimitePago: ymd(i.fechaLimitePago), pagadaEn: ymd(i.pagadaEn), pagadaPor: i.pagadaPor, ...estadoMulta(i, h, avisarDias) },
       seguro: { aseguradora: i.aseguradora, numeroReclamo: i.numeroReclamo, deducible: i.deducible, estado: i.estadoReclamo, recuperado: i.montoRecuperado },
-      costoDanos: i.costoDanos, descuentoPiloto: i.descuentoPiloto, descuentoAplicadoEn: ymd(i.descuentoAplicadoEn), costos: c,
+      costoDanos: i.costoDanos, descuentoPiloto: i.descuentoPiloto, cuotasDescuento: i.cuotasDescuento, descontado: i.descontado, descuentoAplicadoEn: ymd(i.descuentoAplicadoEn), costos: c,
       resolucion: i.resolucion, motivoAnulacion: i.motivoAnulacion, cerradoEn: i.cerradoEn, creadoPor: i.creadoPor.nombre, creadoEn: i.creadoEn,
       evidencias: [...i.evidencias, ...(i.caso?.evidencias ?? [])].map(evidenciaSalida),
       notas: i.notas.map((n) => ({ id: n.id, texto: n.texto, cambio: n.cambio, usuario: n.usuario.nombre, fecha: n.creadoEn })),
@@ -190,7 +191,7 @@ export class IncidentesService {
           descripcion: d.descripcion, ...u, viajeId, casoId: d.casoId ?? null, ordenTrabajoId: d.ordenTrabajoId ?? null, responsable: d.responsable,
           autoridad: d.autoridad, boleta: d.boleta, montoMulta: d.montoMulta != null ? r2(d.montoMulta) : null, fechaLimitePago: d.fechaLimitePago ?? null, pagadaEn: d.pagadaEn ?? null, pagadaPor: d.pagadaPor ?? null, costoViajeId,
           costoDanos: r2(d.costoDanos ?? 0), aseguradora: d.aseguradora, numeroReclamo: d.numeroReclamo, deducible: d.deducible != null ? r2(d.deducible) : null, estadoReclamo: d.estadoReclamo,
-          montoRecuperado: r2(d.montoRecuperado ?? 0), descuentoPiloto: r2(d.descuentoPiloto ?? 0), costoNeto: c.costoNeto, creadoPorId: ctx.usuario.sub,
+          montoRecuperado: r2(d.montoRecuperado ?? 0), descuentoPiloto: r2(d.descuentoPiloto ?? 0), cuotasDescuento: d.cuotasDescuento ?? 1, costoNeto: c.costoNeto, creadoPorId: ctx.usuario.sub,
         },
       });
       await ligarEvidencias(tx, ctx, d.evidencias, { incidenteId: i.id });
@@ -198,7 +199,19 @@ export class IncidentesService {
       await this.audit.registrar(ctx, { accion: 'CREAR', entidad: 'Incidente', entidadId: i.id, despues: { numero: i.numero, tipo: d.tipo, ...u, viajeId, costoNeto: c.costoNeto, costoViajeId } }, tx);
       return { i, costoViajeId };
     });
-    const extra = r.costoViajeId && d.enViaje === 'CARGAR' ? ' · la multa quedó como gasto del viaje' : '';
+    // Orden de taller para la reparación: se abre aparte (con sus propias reglas) y se liga al incidente
+    let orden: string | null = null;
+    if (d.abrirOrden) {
+      const inc = await this.prisma.incidente.findUniqueOrThrow({ where: { id: r.i.id }, select: { cabezalId: true, remolqueId: true } });
+      if (!inc.cabezalId && !inc.remolqueId) throw reglaNegocio('SIN_UNIDAD', 'Para abrir la orden de taller indique el cabezal o el remolque (el incidente sí quedó registrado)');
+      const o = await this.taller.crear(ctx, {
+        cabezalId: inc.cabezalId ?? undefined, remolqueId: inc.cabezalId ? undefined : inc.remolqueId ?? undefined, tipo: d.tipo === 'ACCIDENTE' || d.tipo === 'DANO_UNIDAD' ? 'CARROCERIA' : 'CORRECTIVO',
+        prioridad: d.ponerEnTaller ? 'ALTA' : 'MODERADA', descripcion: `${NOMBRE_TIPO[d.tipo]} ${r.i.numero}: ${d.descripcion}`.slice(0, 1000), ponerEnTaller: d.ponerEnTaller,
+      });
+      await this.prisma.incidente.update({ where: { id: r.i.id }, data: { ordenTrabajoId: o.data.id } });
+      orden = o.data.numero;
+    }
+    const extra = (r.costoViajeId && d.enViaje === 'CARGAR' ? ' · la multa quedó como gasto del viaje' : '') + (orden ? ` · con la orden de taller ${orden}` : '');
     return { data: { id: r.i.id, numero: r.i.numero }, message: `Incidente ${r.i.numero} registrado (${NOMBRE_TIPO[d.tipo].toLowerCase()})${extra}` };
   }
 
@@ -231,6 +244,7 @@ export class IncidentesService {
   async aplicarDescuento(ctx: Ctx, id: number) {
     const i = await this.prisma.incidente.findFirst({ where: { id, sucursalId: this.sucursal(ctx) } });
     if (!i) throw noEncontrado('Incidente', id);
+    if (await this.prisma.descuentoIncidente.count({ where: { incidenteId: id, planilla: { estado: 'BORRADOR' } } })) throw reglaNegocio('DESCUENTO_EN_PLANILLA', 'Hay una cuota de este descuento en una planilla en borrador: apruébela o regenérela');
     if (!D(i.descuentoPiloto).gt(0)) throw reglaNegocio('SIN_DESCUENTO', 'Este incidente no tiene descuento al piloto');
     if (i.descuentoAplicadoEn) throw reglaNegocio('DESCUENTO_APLICADO', `El descuento ya se aplicó el ${ymd(i.descuentoAplicadoEn)}`);
     await this.prisma.enTransaccion(async (tx) => {

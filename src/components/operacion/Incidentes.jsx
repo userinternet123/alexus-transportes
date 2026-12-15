@@ -89,11 +89,11 @@ function Formulario({ inicial, onCerrar, onListo }) {
     tipo: inicial.tipo, gravedad: inicial.gravedad, fecha: new Date(new Date(inicial.fecha).getTime() - 6 * 3_600_000).toISOString().slice(0, 16), lugar: inicial.lugar ?? '', descripcion: inicial.descripcion,
     cabezalId: inicial.cabezal?.id ?? '', remolqueId: inicial.remolque?.id ?? '', pilotoId: inicial.piloto?.id ?? '', viajeId: inicial.viaje?.id ?? '', responsable: inicial.responsable,
     autoridad: inicial.multa.autoridad ?? '', boleta: inicial.multa.boleta ?? '', montoMulta: inicial.multa.monto ?? '', fechaLimitePago: inicial.multa.fechaLimitePago ?? '', pagadaEn: inicial.multa.pagadaEn ?? '', pagadaPor: inicial.multa.pagadaPor ?? '',
-    costoDanos: inicial.costoDanos ?? '', aseguradora: inicial.seguro.aseguradora ?? '', numeroReclamo: inicial.seguro.numeroReclamo ?? '', deducible: inicial.seguro.deducible ?? '', estadoReclamo: inicial.seguro.estado, montoRecuperado: inicial.seguro.recuperado ?? '', descuentoPiloto: inicial.descuentoPiloto ?? '',
+    costoDanos: inicial.costoDanos ?? '', aseguradora: inicial.seguro.aseguradora ?? '', numeroReclamo: inicial.seguro.numeroReclamo ?? '', deducible: inicial.seguro.deducible ?? '', estadoReclamo: inicial.seguro.estado, montoRecuperado: inicial.seguro.recuperado ?? '', descuentoPiloto: inicial.descuentoPiloto ?? '', cuotasDescuento: inicial.cuotasDescuento ?? 1,
   } : {
     tipo: inicial.caso ? 'ACCIDENTE' : 'MULTA', gravedad: 'LEVE', fecha: inicial.fecha ?? ahoraLocal(), lugar: '', descripcion: inicial.descripcion ?? '', cabezalId: inicial.cabezalId ?? '', remolqueId: inicial.remolqueId ?? '', pilotoId: '', viajeId: inicial.viajeId ?? '',
     responsable: 'POR_DETERMINAR', autoridad: '', boleta: '', montoMulta: '', fechaLimitePago: '', pagadaEn: '', pagadaPor: '', enViaje: 'NO',
-    costoDanos: '', aseguradora: '', numeroReclamo: '', deducible: '', estadoReclamo: 'NO_APLICA', montoRecuperado: '', descuentoPiloto: '',
+    costoDanos: '', aseguradora: '', numeroReclamo: '', deducible: '', estadoReclamo: 'NO_APLICA', montoRecuperado: '', descuentoPiloto: '', cuotasDescuento: 1, abrirOrden: false, ponerEnTaller: false,
   })
   const [fotos, setFotos] = useState([])
   const [enviando, setEnviando] = useState(false)
@@ -105,8 +105,8 @@ function Formulario({ inicial, onCerrar, onListo }) {
       tipo: f.tipo, gravedad: f.gravedad, fecha: deLocal(f.fecha), lugar: vacio(f.lugar), descripcion: f.descripcion,
       cabezalId: vacio(f.cabezalId), remolqueId: vacio(f.remolqueId), pilotoId: vacio(f.pilotoId), viajeId: vacio(f.viajeId), responsable: f.responsable,
       autoridad: vacio(f.autoridad), boleta: vacio(f.boleta), montoMulta: vacio(f.montoMulta), fechaLimitePago: vacio(f.fechaLimitePago), pagadaEn: vacio(f.pagadaEn), pagadaPor: vacio(f.pagadaPor),
-      costoDanos: vacio(f.costoDanos), aseguradora: vacio(f.aseguradora), numeroReclamo: vacio(f.numeroReclamo), deducible: vacio(f.deducible), estadoReclamo: f.estadoReclamo, montoRecuperado: vacio(f.montoRecuperado), descuentoPiloto: vacio(f.descuentoPiloto),
-      ...(editar ? {} : { casoId: inicial.casoId ?? null, enViaje: f.enViaje, evidencias: paraEnviar(fotos) }),
+      costoDanos: vacio(f.costoDanos), aseguradora: vacio(f.aseguradora), numeroReclamo: vacio(f.numeroReclamo), deducible: vacio(f.deducible), estadoReclamo: f.estadoReclamo, montoRecuperado: vacio(f.montoRecuperado), descuentoPiloto: vacio(f.descuentoPiloto), cuotasDescuento: Number(f.cuotasDescuento) || 1,
+      ...(editar ? {} : { casoId: inicial.casoId ?? null, enViaje: f.enViaje, evidencias: paraEnviar(fotos), abrirOrden: f.abrirOrden, ponerEnTaller: f.abrirOrden && f.ponerEnTaller }),
     }
     if (editar && inicial.costoViaje) { delete cuerpo.montoMulta }
     const r = await enviar(editar ? 'put' : 'post', editar ? `/incidentes/${inicial.id}` : '/incidentes', cuerpo)
@@ -157,12 +157,19 @@ function Formulario({ inicial, onCerrar, onListo }) {
             <Campo etiqueta="Deducible (Q)" id="deducible"><input inputMode="decimal" value={f.deducible} onChange={set('deducible')} className={`${ent} text-right`} /></Campo>
           </>}
           <Campo etiqueta="Recuperado (Q)" id="montoRecuperado"><input inputMode="decimal" value={f.montoRecuperado} onChange={set('montoRecuperado')} placeholder="seguro o tercero" className={`${ent} text-right`} /></Campo>
+          {!editar && (f.cabezalId || f.remolqueId || f.viajeId) && !inicial.ordenTrabajoId
+            ? <div className="space-y-1 sm:col-span-3">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={f.abrirOrden} onChange={(e) => setF((x) => ({ ...x, abrirOrden: e.target.checked }))} /> Abrir la orden de taller de la reparación</label>
+              {f.abrirOrden && <label className="ml-6 flex items-center gap-2"><input type="checkbox" checked={f.ponerEnTaller} onChange={(e) => setF((x) => ({ ...x, ponerEnTaller: e.target.checked }))} /> La unidad queda en taller (no sale a viajes) hasta cerrarla</label>}
+            </div>
+            : null}
           <p className="text-xs text-gray-500 sm:col-span-3">La reparación en taller se registra como orden de trabajo: su costo ya entra en «Taller y repuestos».</p>
         </fieldset>}
         {f.responsable === 'PILOTO' && <fieldset className="grid gap-3 sm:grid-cols-3">
           <legend className="mb-1 font-semibold">Descuento al piloto</legend>
           <Campo etiqueta="Monto a descontar (Q)" id="descuentoPiloto"><input inputMode="decimal" value={f.descuentoPiloto} onChange={set('descuentoPiloto')} className={`${ent} text-right`} /></Campo>
-          <p className="self-end pb-2 text-xs text-gray-500 sm:col-span-2">Se marca como aplicado cuando se descuente en la planilla o en su liquidación.</p>
+          <Campo etiqueta="En cuántas planillas" id="cuotasDescuento"><input type="number" min="1" max="24" value={f.cuotasDescuento} onChange={set('cuotasDescuento')} className={`${ent} text-right`} /></Campo>
+          <p className="self-end pb-2 text-xs text-gray-500">La planilla lo descuenta en cuotas, sin pasar del tope por planilla. También se puede marcar como aplicado a mano.</p>
         </fieldset>}
         {!editar && <div><p className="mb-1 font-semibold">Fotos (boleta, daños, lugar)</p><CapturaFotos valor={fotos} onCambio={setFotos} /></div>}
       </div>
@@ -241,7 +248,7 @@ function Detalle({ id, onCerrar, onCambio, onEditar }) {
               {Number(i.costoDanos) > 0 && <><dt className="text-gray-500">Daños fuera del taller</dt><dd className="cifra text-right">{Q(i.costoDanos)}</dd></>}
               {Number(i.costos.costoTaller) > 0 && <><dt className="text-gray-500">Reparación en taller</dt><dd className="cifra text-right">{Q(i.costos.costoTaller)}</dd></>}
               {Number(i.seguro.recuperado) > 0 && <><dt className="text-gray-500">Recuperado ({i.seguro.aseguradora ?? 'tercero'})</dt><dd className="cifra text-right text-green-700">− {Q(i.seguro.recuperado)}</dd></>}
-              {Number(i.descuentoPiloto) > 0 && <><dt className="text-gray-500">Descuento al piloto{i.descuentoAplicadoEn ? ` (aplicado ${fecha(i.descuentoAplicadoEn)})` : ' (pendiente)'}</dt><dd className="cifra text-right text-green-700">− {Q(i.descuentoPiloto)}</dd></>}
+              {Number(i.descuentoPiloto) > 0 && <><dt className="text-gray-500">Descuento al piloto{i.descuentoAplicadoEn ? ` (aplicado ${fecha(i.descuentoAplicadoEn)})` : Number(i.descontado) > 0 ? ` (${Q(i.descontado)} descontado en planilla)` : ` (pendiente${i.cuotasDescuento > 1 ? `, ${i.cuotasDescuento} cuotas` : ''})`}</dt><dd className="cifra text-right text-green-700">− {Q(i.descuentoPiloto)}</dd></>}
               <dt className="font-medium">Costo neto</dt><dd className="cifra text-right font-semibold">{Q(i.costos.costoNeto)}</dd>
             </dl>
             {i.seguro.estado !== 'NO_APLICA' && <p className="mt-2 text-gray-600">Reclamo {i.seguro.numeroReclamo ?? ''} con {i.seguro.aseguradora}: {RECLAMO[i.seguro.estado].toLowerCase()}{hay(i.seguro.deducible) ? ` · deducible ${Q(i.seguro.deducible)}` : ''}</p>}

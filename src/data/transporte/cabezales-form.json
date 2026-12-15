@@ -61,6 +61,13 @@
         "placeholder": "Ingrese vin / chasis"
       },
       {
+        "name": "gpsId",
+        "label": "IMEI / id del GPS",
+        "type": "text",
+        "size": "medium",
+        "placeholder": "Ingrese imei / id del gps"
+      },
+      {
         "name": "motor",
         "label": "Motor",
         "type": "text",

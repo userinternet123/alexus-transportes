@@ -120,7 +120,7 @@ const MODULOS = [
       txt('codigo', 'Código interno', { required: true, size: 'small', placeholder: 'C-01' }),
       txt('placa', 'Placa', { required: true, size: 'small', placeholder: 'C123BCD' }),
       txt('marca', 'Marca', { required: true, placeholder: 'Freightliner, Kenworth, International…' }),
-      txt('modelo', 'Modelo'), num('anio', 'Año'), txt('vin', 'VIN / chasis'), txt('motor', 'Motor'), txt('color', 'Color', { size: 'small' }),
+      txt('modelo', 'Modelo'), num('anio', 'Año'), txt('vin', 'VIN / chasis'), txt('gpsId', 'IMEI / id del GPS'), txt('motor', 'Motor'), txt('color', 'Color', { size: 'small' }),
       num('ejes', 'Ejes'), num('odometro', 'Odómetro actual (km)'),
       num('capacidadTanque', 'Tanque (galones)'), num('rendimientoEsperado', 'Rendimiento esperado (km/gal)'),
       fecha('fechaCompra', 'Fecha de compra'), money('costoCompra', 'Costo de compra'),
@@ -198,8 +198,8 @@ const MODULOS = [
       txt('medida', 'Medida', { required: true, size: 'small', placeholder: '11R22.5' }),
       money('precio', 'Precio', { required: true }), fecha('fechaCompra', 'Fecha de compra'),
       sel('proveedorId', 'Proveedor', '/terceros/proveedores', { columnaDb: NOMBRE_TERCERO }),
-      num('reencauches', 'Reencauches'),
-      opciones('estado', 'Situación', [['EN_BODEGA', 'En bodega'], ['MONTADA', 'Montada'], ['EN_REENCAUCHE', 'En reencauche'], ['DESECHADA', 'Desechada']], { size: 'small' }),
+      num('profundidadInicialMm', 'Labrado nuevo (mm)'), num('kmEsperados', 'Km que se espera que dé'),
+      // Montar, rotar, medir, reencauchar y desechar: en Llantas › Control de llantas
     ],
   },
 

@@ -16,6 +16,9 @@ import { CobrosService } from '../cobros/cobros.service';
 import { TallerService } from '../taller/taller.service';
 import { IncidentesService } from '../incidentes/incidentes.service';
 import { LlantasService } from '../llantas/llantas.service';
+import { GerenciaService } from '../gerencia/gerencia.service';
+import { CumplimientoService } from '../cumplimiento/cumplimiento.service';
+import { GpsService } from '../gps/gps.service';
 
 export interface Notificacion {
   id: string;
@@ -41,6 +44,9 @@ export class NotificacionesController {
     private readonly taller: TallerService,
     private readonly incidentes: IncidentesService,
     private readonly llantas: LlantasService,
+    private readonly gerencia: GerenciaService,
+    private readonly cumplimiento: CumplimientoService,
+    private readonly gps: GpsService,
   ) {}
 
   @Get()
@@ -94,6 +100,12 @@ export class NotificacionesController {
     if (puede('incidentes.ver') && ctx.sucursalId) lista.push(...(await this.incidentes.avisos(ctx.sucursalId)));
     // Llantas: labrado en el mínimo o cerca, reencauches que no regresan
     if (puede('llantas.ver')) lista.push(...(await this.llantas.avisos()));
+    // Presupuesto de mantenimiento del mes al 90 % o pasado
+    if (puede('mantenimiento.ver') && ctx.sucursalId) lista.push(...(await this.gerencia.avisos(ctx)));
+    // Cumplimiento: documentos y licencias vencidos o por vencer, pilotos pasados de horas
+    lista.push(...(await this.cumplimiento.avisos(ctx)));
+    // Rastreo: excesos de velocidad y unidades en ruta sin señal
+    if (puede('gps.ver')) lista.push(...(await this.gps.avisos(ctx)));
     // Hechos de la última semana (pedido enviado, recibido…)
     lista.push(...(await this.notificaciones.eventosRecientes(ctx, puede)));
     // Visto / no visto (por usuario): las no vistas primero; las vistas siguen abajo, en gris

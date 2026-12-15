@@ -83,6 +83,7 @@ export const PERMISOS: Record<string, { modulo: string; descripcion: string }> =
   'mantenimiento.editar': { modulo: 'Mantenimiento', descripcion: 'Registrar mano de obra y repuestos' },
   'mantenimiento.cerrar': { modulo: 'Mantenimiento', descripcion: 'Cerrar órdenes de trabajo' },
   'mantenimiento.anular': { modulo: 'Mantenimiento', descripcion: 'Anular órdenes de trabajo' },
+  'mantenimiento.presupuesto': { modulo: 'Mantenimiento', descripcion: 'Definir el presupuesto mensual de mantenimiento (flota y por cabezal)' },
 
   // Finanzas y gastos
   'gastos.ver': { modulo: 'Finanzas', descripcion: 'Ver los gastos de operación (alquiler, seguros, servicios…)' },
@@ -101,6 +102,11 @@ export const PERMISOS: Record<string, { modulo: string; descripcion: string }> =
   'finanzas.depreciacion.crear': { modulo: 'Finanzas', descripcion: 'Crear reglas de depreciación' },
   'finanzas.depreciacion.editar': { modulo: 'Finanzas', descripcion: 'Editar reglas de depreciación' },
   'finanzas.depreciacion.eliminar': { modulo: 'Finanzas', descripcion: 'Desactivar reglas de depreciación' },
+
+  // Rastreo GPS
+  'gps.ver': { modulo: 'Rastreo GPS', descripcion: 'Ver la ubicación de las unidades, su recorrido y excesos de velocidad' },
+  'gps.registrar': { modulo: 'Rastreo GPS', descripcion: 'Enviar posiciones (proveedor de GPS o app del piloto)' },
+  'gps.configurar': { modulo: 'Rastreo GPS', descripcion: 'Conectar proveedores de GPS, asignar el IMEI de cada cabezal y definir geocercas' },
 
   // Reportería
   'reportes.viajes': { modulo: 'Reportes', descripcion: 'Reportes de viajes e ingresos' },
@@ -134,17 +140,17 @@ export const ROLES_BASE: Record<string, { descripcion: string; permisos: string[
     permisos: [
       'catalogos.ver', 'terceros.ver', 'terceros.crear', 'terceros.editar', 'tarifas.ver', 'flota.ver', 'pilotos.ver',
       'viajes.ver', 'viajes.crear', 'viajes.editar', 'viajes.costos', 'viajes.anticipos', 'viajes.reportar', 'viajes.cerrar', 'viajes.cotizar',
-      'inspecciones.ver', 'inspecciones.registrar', 'casos.ver', 'casos.crear', 'combustible.ver', 'combustible.registrar', 'mantenimiento.ver', 'reportes.viajes', 'reportes.flota',
-      'incidentes.ver', 'incidentes.registrar', 'incidentes.editar',
+      'inspecciones.ver', 'inspecciones.registrar', 'casos.ver', 'casos.crear', 'combustible.ver', 'combustible.registrar', 'mantenimiento.ver', 'llantas.ver', 'reportes.viajes', 'reportes.flota',
+      'incidentes.ver', 'incidentes.registrar', 'incidentes.editar', 'gps.ver',
     ],
   },
   PILOTO: {
     descripcion: 'Piloto: ve sus viajes, registra combustible y gastos del viaje desde el celular',
-    permisos: ['viajes.ver', 'viajes.costos', 'viajes.reportar', 'combustible.registrar', 'inspecciones.ver', 'inspecciones.registrar', 'casos.crear', 'flota.ver'],
+    permisos: ['viajes.ver', 'viajes.costos', 'viajes.reportar', 'combustible.registrar', 'inspecciones.ver', 'inspecciones.registrar', 'casos.crear', 'flota.ver', 'gps.registrar'],
   },
   TALLER: {
     descripcion: 'Taller: órdenes de trabajo, repuestos y llantas',
-    permisos: ['catalogos.ver', 'flota.ver', 'flota.editar', 'inspecciones.ver', 'casos.ver', 'casos.crear', 'casos.gestionar', 'llantas.ver', 'llantas.crear', 'llantas.editar', 'llantas.eliminar', 'mantenimiento.ver', 'mantenimiento.crear', 'mantenimiento.editar', 'mantenimiento.cerrar', 'reportes.mantenimiento'],
+    permisos: ['catalogos.ver', 'flota.ver', 'flota.editar', 'inspecciones.ver', 'casos.ver', 'casos.crear', 'casos.gestionar', 'llantas.ver', 'llantas.crear', 'llantas.editar', 'llantas.eliminar', 'mantenimiento.ver', 'mantenimiento.crear', 'mantenimiento.editar', 'mantenimiento.cerrar', 'reportes.mantenimiento', 'incidentes.ver'],
   },
   CONTADOR: {
     descripcion: 'Contabilidad: gastos, liquidaciones, planilla y reportes financieros',
@@ -162,7 +168,7 @@ export const ROLES_BASE: Record<string, { descripcion: string; permisos: string[
     permisos: [
       'catalogos.ver', 'rrhh.empleados.ver', 'rrhh.empleados.crear', 'rrhh.empleados.editar', 'rrhh.empleados.eliminar',
       'pilotos.ver', 'pilotos.crear', 'pilotos.editar', 'pilotos.eliminar',
-      'rrhh.asistencia', 'rrhh.ausencias', 'rrhh.planilla.ver', 'rrhh.planilla.generar', 'reportes.rrhh',
+      'rrhh.asistencia', 'rrhh.ausencias', 'rrhh.planilla.ver', 'rrhh.planilla.generar', 'reportes.rrhh', 'incidentes.ver',
     ],
   },
 };

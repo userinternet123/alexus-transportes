@@ -1,5 +1,5 @@
 import { validar } from '../../common/pipes/zod';
-import { bloqueoCierre, costos, crearIncidenteZ, errorIncidente, estadoMulta, indicadores, TRANSICIONES } from './incidentes.logica';
+import { bloqueoCierre, costos, crearIncidenteZ, errorIncidente, estadoMulta, indicadores, repartirDescuentos, TRANSICIONES } from './incidentes.logica';
 
 const f = (s: string) => new Date(`${s}T00:00:00.000Z`);
 const n = (x: { toString(): string } | null) => (x == null ? null : Number(x.toString()));
@@ -77,5 +77,20 @@ describe('indicadores', () => {
     expect(n(r.total.costoNeto)).toBe(4800);
     expect(r.porPiloto.map((p) => [p.nombre, p.incidentes, p.multas, p.accidentes, n(p.costoNeto)])).toEqual([['Luis', 1, 0, 1, 4000], ['Juan', 2, 2, 0, 800]]);
     expect(r.porAutoridad.map((a) => a.nombre)).toEqual(['PMT', 'PNC']);
+  });
+});
+
+describe('incidentes: descuento al piloto por planilla', () => {
+  it('reparte en cuotas y respeta el tope', () => {
+    const r = repartirDescuentos([
+      { incidenteId: 2, descuento: 600, cuotas: 3, descontado: 0, reservado: 0 },
+      { incidenteId: 1, descuento: 300, cuotas: 1, descontado: 0, reservado: 0 },
+    ], 450);
+    expect(r.map((x) => [x.incidenteId, x.monto.toString()])).toEqual([[1, '300'], [2, '150']]);
+  });
+  it('no descuenta más de lo pendiente (lo ya descontado y lo reservado en otra planilla)', () => {
+    const r = repartirDescuentos([{ incidenteId: 1, descuento: 1000, cuotas: 2, descontado: 500, reservado: 300 }], 5000);
+    expect(r[0].monto.toString()).toBe('200');
+    expect(repartirDescuentos([{ incidenteId: 1, descuento: 1000, cuotas: 2, descontado: 1000, reservado: 0 }], 5000)).toEqual([]);
   });
 });

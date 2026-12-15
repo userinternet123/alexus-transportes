@@ -8,6 +8,7 @@
  * Solo conexiones salientes. Nunca se envían viajes, clientes ni tarifas.
  */
 import { huellaEquipo } from '../licencia/equipo';
+import { PRODUCTO } from '../licencia/licencia.service';
 import { cerrarSobre, huellaDe } from './sobre';
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { readFileSync } from 'node:fs';
@@ -74,7 +75,7 @@ export class CentralService implements OnModuleInit, OnModuleDestroy {
   async latido(): Promise<void> {
     try {
       const plan = (await this.licencia.estado()).plan;
-      const r = await this.llamar<Omit<EstadoCentral, 'recibido'> & { licencia?: string | null; llaveDatos?: { pem: string; huella: string } | null }>('POST', '/agente/latido', { version: this.version, plan, sistema: `${type()} ${release()}`, equipo: huellaEquipo() });
+      const r = await this.llamar<Omit<EstadoCentral, 'recibido'> & { licencia?: string | null; llaveDatos?: { pem: string; huella: string } | null }>('POST', '/agente/latido', { version: this.version, producto: PRODUCTO, plan, sistema: `${type()} ${release()}`, equipo: huellaEquipo() });
       await this.aplicarLicencia(r.licencia);
       try { await this.fijarLlaveDatos(r.llaveDatos); } catch (e) { this.log.warn(`Llave de datos no fijada: ${(e as Error).message}`); }
       const estado: EstadoCentral = { ...r, recibido: new Date().toISOString() };

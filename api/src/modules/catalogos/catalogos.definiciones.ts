@@ -164,7 +164,7 @@ export const CATALOGOS: OpcionesCrud[] = [
     // Respeta el número de cabezales de la licencia
     antesDeCrear: async (_dto, { tx, licencia }) => licencia.validarLimite('cabezales', await tx.cabezal.count({ where: { activo: true } })),
     schema: z.object({
-      codigo, placa, marca: nombre, modelo: texto(60), anio, vin: texto(30), motor: texto(60), color: texto(30),
+      codigo, placa, marca: nombre, modelo: texto(60), anio, vin: texto(30), gpsId: texto(40), motor: texto(60), color: texto(30),
       ejes: zNum(z.number().int().min(2).max(6).optional()),
       odometro: kmOpt, capacidadTanque: zNum(z.number().min(0).max(9999).optional().nullable()),
       rendimientoEsperado: zNum(z.number().min(0).max(99).optional().nullable()),
@@ -242,8 +242,9 @@ export const CATALOGOS: OpcionesCrud[] = [
     schema: z.object({
       codigo, marcaId: zIdOpt, modelo: texto(60), medida: z.string().trim().min(3).max(30),
       precio: zMonto, fechaCompra: fechaOpt, proveedorId: zIdOpt,
-      reencauches: zNum(z.number().int().min(0).max(9).optional()),
-      estado: z.enum(['EN_BODEGA', 'MONTADA', 'EN_REENCAUCHE', 'DESECHADA']).optional(), motivoBaja: texto(200), activo,
+      // Situación, reencauches y km los lleva Llantas › Control de llantas (montar, retirar, reencauchar, desechar)
+      profundidadInicialMm: zNum(z.number().positive().max(40).optional().nullable()),
+      kmEsperados: zNum(z.number().int().positive().max(1_000_000).optional().nullable()), activo,
     }),
     busqueda: ['codigo', 'medida', 'modelo'], filtros: ['marcaId', 'proveedorId'], orderBy: { codigo: 'asc' },
     include: { marca: { select: { nombre: true } }, proveedor: { select: { razonSocial: true, nombreComercial: true } } },
