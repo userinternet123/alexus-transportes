@@ -2,6 +2,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react'
 import { alCerrarSesion, almacen, api } from './api'
 import { borrarConsultas } from './offline/almacen'
+import { detenerRastreo } from './rastreo/rastreo'
 import { clasificarServidor, servidorPermitido } from './seguridad/servidor'
 import type { Perfil } from './permisos'
 
@@ -64,6 +65,7 @@ export function ProveedorSesion({ children }: { children: ReactNode }) {
     if (refreshToken) await api.post('/auth/logout', { refreshToken }).catch(() => {})
     await almacen.limpiar()
     // Fuera «mi día». Lo que falta por enviar se conserva cifrado para no perderlo.
+    await detenerRastreo().catch(() => {})
     await borrarConsultas().catch(() => {})
     setPerfil(null)
   }

@@ -6,6 +6,9 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { CLAVE_PUBLICA_LICENCIAS } from './clave-publica';
 import { MODULOS, moduloDe, PLANES } from './modulos';
 
+/** Producto de este sistema en las licencias de Central. */
+export const PRODUCTO = 'TRANSPORTES';
+
 export interface Licencia {
   v: 1 | 2;
   empresa: string;
@@ -21,6 +24,7 @@ export interface Licencia {
   emitida: string; // YYYY-MM-DD
   vence: string; // YYYY-MM-DD
   // ── Versión 2 (emitidas por ALEXUS Central) ──
+  producto?: string; // TRANSPORTES (Central firma también las de SPVI con la misma llave)
   id?: string; // número de la licencia en Central
   equipo?: string | null; // código del equipo al que está atada (null = cualquiera)
   limites?: Limites; // null en un límite = sin límite
@@ -67,6 +71,10 @@ export function decodificarLicencia(token: string, clavePublica = CLAVE_PUBLICA_
   if (!ok) throw reglaNegocio('LICENCIA_INVALIDA', 'La licencia no es auténtica o fue modificada');
   const lic = JSON.parse(Buffer.from(datos, 'base64url').toString('utf8')) as Licencia;
   if ((lic.v !== 1 && lic.v !== 2) || !Array.isArray(lic.modulos)) throw reglaNegocio('LICENCIA_INVALIDA', 'Formato de licencia no reconocido');
+  // Una licencia de Central sin producto o de otro producto (SPVI) no sirve aquí, aunque la firma sea auténtica
+  if ((lic.v === 2 || lic.producto) && lic.producto !== PRODUCTO) {
+    throw reglaNegocio('LICENCIA_OTRO_PRODUCTO', `Esta licencia es de ${lic.producto === 'SPVI' || !lic.producto ? 'SPVI (punto de venta)' : lic.producto}, no de ALEXUS Transportes: pida a ALEXUS la licencia de Transportes`);
+  }
   return lic;
 }
 

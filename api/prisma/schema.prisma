@@ -547,6 +547,7 @@ model Cabezal {
   modelo              String?
   anio                Int?
   vin                 String?        @unique
+  gpsId               String?        @unique @map("gps_id") // IMEI o identificador de la unidad en el proveedor de GPS
   motor               String?
   color               String?
   ejes                Int            @default(3)
@@ -1821,4 +1822,25 @@ model PosicionGps {
   @@unique([cabezalId, fecha])
   @@index([fecha])
   @@map("posiciones_gps")
+}
+
+/// Integración con un proveedor de GPS: el proveedor manda sus posiciones a /gps/entrada/:id con un token.
+/// El formato dice cómo leerlas (Traccar, Flespi o un mapeo propio para cualquier otro proveedor).
+model IntegracionGps {
+  id              Int       @id @default(autoincrement())
+  nombre          String
+  formato         String // TRACCAR | FLESPI | GENERICO
+  mapeo           Json? // GENERICO: dónde viene cada dato en el mensaje del proveedor
+  tokenHash       String    @map("token_hash")
+  tokenFinal      String    @map("token_final") // últimos 4 caracteres, para reconocerlo
+  sucursalId      Int?      @map("sucursal_id") // solo unidades de esa sede (vacío = todas)
+  activo          Boolean   @default(true)
+  recibidas       Int       @default(0)
+  descartadas     Int       @default(0)
+  ultimaRecepcion DateTime? @map("ultima_recepcion")
+  ultimoAviso     String?   @map("ultimo_aviso") // unidades que no se reconocieron, mensajes que no se pudieron leer
+  creadoPorId     Int       @map("creado_por_id")
+  creadoEn        DateTime  @default(now()) @map("creado_en")
+
+  @@map("integraciones_gps")
 }

@@ -412,6 +412,27 @@ await paso('Rastreo GPS: lote de posiciones, última ubicación y recorrido con 
   return `${u.resumen.unidades} unidades, ${u.resumen.conGps} con GPS, ${u.resumen.enRuta} en ruta · recorrido ${r.resumen.km} km, máx ${r.resumen.velocidadMaxima} km/h, ${r.resumen.excesos} exceso(s)`;
 });
 
+await paso('Integración GPS: proveedor Traccar con token, IMEI del cabezal y posición entrante', async () => {
+  const imei = `35630704${String(Date.now()).slice(-7)}`;
+  const nueva = ok(await http('POST', '/gps/integraciones', { nombre: 'Prueba Traccar', formato: 'TRACCAR' })).data;
+  ok(await http('PUT', '/gps/identificadores', { cabezales: [{ cabezalId: contexto.cabezal.id, gpsId: imei }] }));
+  const fecha = new Date(Date.now() - 60_000).toISOString();
+  const cuerpo = { position: { latitude: 14.55, longitude: -90.6, speed: 40, course: 180, fixTime: fecha, attributes: { ignition: true } }, device: { name: 'X', uniqueId: imei } };
+  const pr = ok(await http('POST', '/gps/integraciones/probar', { formato: 'TRACCAR', cuerpo })).data;
+  if (pr.leidas !== 1 || pr.sinUnidad.length !== 0) throw new Error(`la prueba no ligó el IMEI: ${JSON.stringify(pr)}`);
+  const sinToken = await fetch(`${o.api}${nueva.ruta}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
+  if (sinToken.status !== 401) throw new Error(`sin token debía ser 401 y fue ${sinToken.status}`);
+  const r = await fetch(`${o.api}${nueva.ruta}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-token': nueva.token }, body: JSON.stringify(cuerpo) });
+  const j = await r.json().catch(() => ({}));
+  if (r.status >= 300) throw new Error(`entrada ${r.status} ${JSON.stringify(j)}`);
+  const u = ok(await http('GET', '/gps/ultimas')).data.unidades.find((x) => x.cabezalId === contexto.cabezal.id);
+  if (u?.posicion?.fecha !== fecha && new Date(u?.posicion?.fecha).getTime() < new Date(fecha).getTime()) throw new Error('la última posición no es la del proveedor');
+  const l = ok(await http('GET', '/gps/integraciones')).data.integraciones.find((x) => x.id === nueva.id);
+  ok(await http('PUT', `/gps/integraciones/${nueva.id}`, { activo: false }));
+  const pausada = await fetch(`${o.api}${nueva.ruta}?token=${nueva.token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
+  return `integración #${nueva.id} · entrada ${r.status} (${JSON.stringify(j.data ?? j)}) · recibidas ${l.recibidas} · pausada responde ${pausada.status}`;
+});
+
 await paso('Avisos en la campana (mantenimiento, llantas, multas, presupuesto, documentos, GPS)', async () => {
   const n = ok(await http('GET', '/notificaciones')).data;
   const tipos = [...new Set(n.map((x) => x.tipo))];

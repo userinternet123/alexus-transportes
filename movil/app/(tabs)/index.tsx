@@ -3,10 +3,10 @@
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useMemo } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 import { Aviso, Boton, Etiqueta, Pantalla, Tarjeta } from '../../src/componentes/ui'
 import { ESTADO_VIAJE, PRIORIDADES, textoEvento } from '../../src/constantes'
-import { useConexion } from '../../src/offline/conexion'
+import { useConexion, type ResumenRastreo } from '../../src/offline/conexion'
 import { antesDeSalir, haceCuanto, viajeActual, type ViajeDia } from '../../src/offline/logica'
 import { puede } from '../../src/permisos'
 import { useSesion } from '../../src/sesion'
@@ -22,7 +22,7 @@ const RAPIDOS: { tipo: string; texto: string; icono: keyof typeof Ionicons.glyph
 export default function MiDia() {
   const router = useRouter()
   const { perfil } = useSesion()
-  const { miDia, miDiaActualizado, cola, sincronizar, sincronizando, enLinea } = useConexion()
+  const { miDia, miDiaActualizado, cola, sincronizar, sincronizando, enLinea, rastreo } = useConexion()
   const v = viajeActual(miDia)
   const pendientes = antesDeSalir(miDia, v, cola)
   const otros = (miDia?.viajes ?? []).filter((x) => x.id !== v?.id)
@@ -45,6 +45,8 @@ export default function MiDia() {
       {v ? <ViajeActual v={v} enCola={enColaDelViaje.length} /> : (
         <Tarjeta><Text style={s.vacio}>{miDia ? 'No tiene viajes asignados por ahora.' : 'Aún no hay datos en el teléfono.'}</Text></Tarjeta>
       )}
+
+      {v?.estado === 'EN_RUTA' && <EstadoRastreo r={rastreo} />}
 
       {pendientes.map((t) => <Aviso key={t} tipo="peligro" texto={t} />)}
 
@@ -111,6 +113,27 @@ function ViajeActual({ v, enCola }: { v: ViajeDia; enCola: number }) {
       {(v.ultimoReporte || enCola > 0) && <Text style={s.sub}>{v.ultimoReporte ? `Último reporte: ${textoEvento(v.ultimoReporte.tipo)} ${haceCuanto(new Date(v.ultimoReporte.ocurridoEn).getTime())}` : ''}{enCola ? `${v.ultimoReporte ? ' · ' : ''}${enCola} en el teléfono por enviar` : ''}</Text>}
     </View>
   )
+}
+
+// Le dice al piloto si la ruta se está mandando y qué hacer si no.
+function EstadoRastreo({ r }: { r: ResumenRastreo }) {
+  if (!r || !r.activo) return null
+  const cola = r.pendientes > 0 ? ` · ${r.pendientes} puntos por enviar` : ''
+  if (r.modo === 'sin-permiso') {
+    return (
+      <Pressable onPress={() => Linking.openSettings()} accessibilityRole="button">
+        <Aviso tipo="peligro" icono="locate" texto="La ruta no se está enviando: dé permiso de ubicación a ALEXUS Piloto. Toque aquí para abrir los ajustes." />
+      </Pressable>
+    )
+  }
+  if (r.modo === 'app-abierta') {
+    return (
+      <Pressable onPress={() => Linking.openSettings()} accessibilityRole="button">
+        <Aviso tipo="alerta" icono="locate" texto={`Ruta enviándose solo con la app abierta${cola}. En ajustes elija ubicación «Permitir todo el tiempo». Toque aquí.`} />
+      </Pressable>
+    )
+  }
+  return <Aviso tipo="info" icono="locate" texto={`Ruta del viaje enviándose${cola}${r.ultimoEnvio ? ` · último envío ${haceCuanto(r.ultimoEnvio)}` : ''}`} />
 }
 
 function Accion({ icono, texto, onPress }: { icono: keyof typeof Ionicons.glyphMap; texto: string; onPress: () => void }) {

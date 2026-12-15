@@ -9,20 +9,62 @@
     "android": {
       "package": "com.alexusgt.transportes.piloto",
       "versionCode": 1,
-      "permissions": ["CAMERA", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"],
-      "blockedPermissions": ["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.RECORD_AUDIO", "android.permission.ACCESS_BACKGROUND_LOCATION"],
+      "permissions": [
+        "CAMERA",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO"
+      ],
       "allowBackup": false,
-      "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#0B2D6B" }
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0B2D6B"
+      }
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       "expo-sqlite",
-      ["expo-image-picker", { "cameraPermission": "ALEXUS Piloto usa la cámara para las fotos de evidencia de inspecciones, incidentes, vales y recibos.", "photosPermission": false, "microphonePermission": false }],
-      ["expo-location", { "locationWhenInUsePermission": "ALEXUS Piloto guarda dónde se hizo cada reporte (solo mientras usa la app)." }],
-      ["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "ALEXUS Piloto usa la cámara para las fotos de evidencia de inspecciones, incidentes, vales y recibos.",
+          "photosPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "ALEXUS Piloto guarda dónde se hizo cada reporte y la ruta del viaje en curso.",
+          "locationAlwaysAndWhenInUsePermission": "ALEXUS Piloto envía la ruta del viaje en curso aunque la app esté cerrada. Solo mientras el viaje está en ruta.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ]
     ],
     "icon": "./assets/icon.png",
-    "splash": { "image": "./assets/splash.png", "resizeMode": "contain", "backgroundColor": "#0B2D6B" }
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B2D6B"
+    }
   }
 }

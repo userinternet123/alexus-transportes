@@ -164,7 +164,7 @@ export const CATALOGOS: OpcionesCrud[] = [
     // Respeta el número de cabezales de la licencia
     antesDeCrear: async (_dto, { tx, licencia }) => licencia.validarLimite('cabezales', await tx.cabezal.count({ where: { activo: true } })),
     schema: z.object({
-      codigo, placa, marca: nombre, modelo: texto(60), anio, vin: texto(30), motor: texto(60), color: texto(30),
+      codigo, placa, marca: nombre, modelo: texto(60), anio, vin: texto(30), gpsId: texto(40), motor: texto(60), color: texto(30),
       ejes: zNum(z.number().int().min(2).max(6).optional()),
       odometro: kmOpt, capacidadTanque: zNum(z.number().min(0).max(9999).optional().nullable()),
       rendimientoEsperado: zNum(z.number().min(0).max(99).optional().nullable()),

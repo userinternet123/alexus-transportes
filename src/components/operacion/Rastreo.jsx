@@ -4,19 +4,26 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { usePermisos } from '../../hooks/usePermisos'
 import { Cifra, Etiqueta, Pestanas } from './comun'
+import IntegracionGps from './IntegracionGps'
 import { ahoraLocal, deLocal, enlaceMapa, ent, fechaHora, hace, hay, num, useConsulta } from './util'
 
 const FUENTE = { GPS: 'GPS', APP: 'App del piloto', MANUAL: 'Manual', REPORTE: 'Reporte del piloto' }
 
 export default function Rastreo() {
   const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') === 'recorrido' ? 'recorrido' : 'ahora'
+  const { puede } = usePermisos()
+  const config = puede('gps.configurar')
+  const t = params.get('tab')
+  const tab = t === 'recorrido' || (t === 'integracion' && config) ? t : 'ahora'
   const ir = (v, extra = {}) => setParams((p) => { p.set('tab', v); Object.entries(extra).forEach(([k, x]) => p.set(k, x)); return p }, { replace: true })
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <Pestanas opciones={[['ahora', 'Dónde están ahora'], ['recorrido', 'Recorrido']]} valor={tab} onCambio={(v) => ir(v)} />
-      {tab === 'ahora' ? <Ahora onRecorrido={(id) => ir('recorrido', { cabezal: id })} /> : <Recorrido inicial={params.get('cabezal')} />}
+      <Pestanas opciones={[['ahora', 'Dónde están ahora'], ['recorrido', 'Recorrido'], ...(config ? [['integracion', 'Conectar GPS']] : [])]} valor={tab} onCambio={(v) => ir(v)} />
+      {tab === 'ahora' && <Ahora onRecorrido={(id) => ir('recorrido', { cabezal: id })} />}
+      {tab === 'recorrido' && <Recorrido inicial={params.get('cabezal')} />}
+      {tab === 'integracion' && <IntegracionGps />}
     </div>
   )
 }
